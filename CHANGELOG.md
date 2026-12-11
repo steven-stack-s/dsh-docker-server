@@ -6,6 +6,48 @@
 
 ## [Unreleased]
 
+## [v0.6.10-dsh-0.2.2-rc.5] - 2026-12-11
+
+### Changed
+- **DSH 升级到 `0.2.2-rc.5`**（`Dockerfile` 的 `ARG DSH_VERSION`），从 `0.2.2-rc.3` 在
+  **rc 线内前进**（跨过 `rc.4`）。稳定性线不变（仍 rc），只是向前推进两个补丁版本。
+  - ✅ **`0.2.2-rc.5` 已转正为 `latest`（也是 `next`）** —— 锁到的是上游自己的稳定推荐版。
+    最近三轮中"锁定版本 vs `latest`"出现了三种关系（相等 / 领先两个补丁 / 又相等），
+    再次印证 `latest` 是漂移别名、不能当坐标。
+  - ✅ **`--public-url` 仍在**：chunk 名与历次**完全相同**（`public-url-D_dMK-yI.js`），
+    `parsePublicUrl` 仍在 `dsh-web-app` 的 `startup.js`/`index.js`；真实启动实测打印带 token 的地址。
+  - **无会话/设置数据换代**：`SESSION_FORMAT_VERSION` 两版**均为 4**、迁移包集合完全相同
+    （`catalog` + `v0-to-v1`..`v3-to-v4`，无新增）→ **本次升级不需要备份会话**。
+  - ✅ **包级零变化**（**338 → 338，无任何新增包、无任何移除包**）—— 历次升级中
+    最干净的一次包级对照。因此本轮没有"新增包是否装载""移除包是否曾装载"的问题需要回答。
+  - ✅ **渲染配置差异仅 1 行**（1288 → 1287 行，条目 **310 → 310，零增删**）：
+    上游从 `web` 条目里**删掉了 `searchProvider: deepseek-search-api`**。
+    ⚠ 这一行不是能力丢失，而是**选择逻辑升级**：
+    - rc.3 的 `selectSearchProvider()` **不接受参数**，只能使用配置里写死的 provider；
+    - rc.5 的签名为 `selectSearchProvider(llmProvider)`，未配置时按**模型路由**动态选择：
+      DeepSeek 模型 → `deepseek-official`，其它路由 → `deepseek-search-api`
+      （两条常量实测位于 `dsh-web/lib/index.js`）。
+    即从"硬编码指定"变为"按路由智能选择"，属**增强**。本项目未设置该配置项、也未引用
+    `searchProvider` 相关变量，行为由上游默认逻辑决定，无需本项目干预。
+  - `RETIRED_BUNDLES` **两版完全相同**（`schedule-bundle` + `experimental-agent-team-profile`，
+    后者自 rc.3 起就在），本项目均零引用。
+  - `hmr` 条目**逐字节相同**；`nodeLinker: hoisted` 未变；CLI 透传计数 2、`settings` 行仍在
+    渲染第 63 行；`--patch` 叠加层语义未变（对既有 `settings` 行实测生效）。
+  - **GUI 认证行为与历次一致**（无新增变化）：裸访问 `401`、带 token `303` 下发 cookie、
+    cookie 访问 `200`、未认证 API `403` —— 四项实测与 `rc.3` 完全相同，用户访问指引**无需变更**。
+
+### Verified
+- 真机（Docker 29.1.3）构建并全硬化启动：只读根 FS + `--cap-drop ALL`
+  （仅补 CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID）+ `no-new-privileges` + 三卷挂载
+  → 容器 `Up (healthy)`，启动日志**零 warning / 零 error**，首启一次到位（无 EACCES、
+  无 lifeboat、无需手动重启），seed→卷升级链路正确，镜像内 seed 自证 `0.2.2-rc.5`。
+- 全量门禁 `scripts/t/test-*.sh` 在真机 node 容器内 **39/39 PASS、0 FAIL**；
+  e2e 容器自检（`e2e-container-selftest.sh`）**PASS**。
+- 认证插件注入链路端到端实测：插件段与 `alpha.4` / `rc.2` / `alpha.2` / `rc.1` / `rc.3`
+  **六方逐字节一致**（8 行 / 163 字节）；真实启动带 cookie 访问 `200`、未认证 API `403`。
+- 本地沙箱因 `/data/dsh` 不可写而有环境性失败（`spill-local` 的 EACCES 历次都有，
+  已确证与本次改动无关）。
+
 ## [v0.6.9-dsh-0.2.2-rc.3] - 2026-11-16
 
 ### Changed

@@ -68,19 +68,20 @@ docker restart dsh
 npm dist-tags are **manually assigned** aliases maintained by the publisher — they do **not** advance
 automatically, and the three tags can point at three different versions:
 
-| tag | Points at (checked 2026-11-16) | Meaning |
+| tag | Points at (checked 2026-12-11) | Meaning |
 |---|---|---|
-| `latest` | `0.2.2-rc.1` | Stable recommendation (**two patches behind what this image pins**) |
-| `next` | `0.2.2-rc.3` | Candidate (the rc line — **the version this image currently pins**) |
-| `alpha` | `0.2.2-alpha.3` | Preview (`alpha.3` = 11-03, earlier than `rc.3`) |
+| `latest` | `0.2.2-rc.5` | Stable recommendation (**exactly the version this image pins**) |
+| `next` | `0.2.2-rc.5` | Candidate (the rc line, same version as latest) |
+| `alpha` | `0.2.3-alpha.4` | Preview (**already on the new 0.2.3 line**, published later than `rc.5`) |
 
-> ⚠️ **This image pins a version ahead of `latest`.** `latest` still sits on `0.2.2-rc.1` while the
-> image pins `0.2.2-rc.3` (which lives under `next`). Last round's "pinned version == `latest`" was a
-> coincidence of timing — which is exactly why `latest` must not be trusted as a coordinate.
-> **Install with the full version** (`@0.2.2-rc.3`). Verify with `docker exec dsh dsh --version`.
+> ✅ **`0.2.2-rc.5` has graduated to `latest`** — what this image pins is upstream's own stable
+> recommendation. Still install with the full version (`@0.2.2-rc.5`): `latest` is a drifting alias,
+> and over the last three rounds its relation to the pinned version took three different shapes
+> (equal / two patches behind / equal again), so it is not a coordinate.
+> Verify with `docker exec dsh dsh --version`.
 >
-> 📌 Why `0.2.2-rc.3`: last round pinned `0.2.2-rc.1`; this round **advances within the rc line**
-> (skipping `rc.2`). The stability line is unchanged (still rc), just two patch versions newer.
+> 📌 Why `0.2.2-rc.5`: last round pinned `0.2.2-rc.3`; this round **advances within the rc line**
+> (skipping `rc.4`). The stability line is unchanged (still rc), just two patch versions newer.
 > `--public-url` is still present (same chunk name as every prior round), so the capability this
 > project has long relied on is unchanged (see section 3.6 of
 > [07 · Environment variables](07-environment-variables.md)).
@@ -88,7 +89,7 @@ automatically, and the three tags can point at three different versions:
 > ⚠️ **The GUI still requires a token (unchanged from prior rounds).** Requests **without** a token
 > return **`401`**; a request **with** the token returns `303` and sets a `HttpOnly` + `SameSite`
 > cookie, after which the cookie carries the session. All four probes (bare 401 / token 303 /
-> cookie 200 / unauthenticated API 403) match `rc.1` exactly. How to get in:
+> cookie 200 / unauthenticated API 403) match `rc.3` exactly. How to get in:
 > - with `DSH_PUBLIC_URL` set, the startup log prints the **external address + token** — clickable as is;
 > - without it, the log prints the in-container `127.0.0.1` + token; take the token from
 >   `docker logs dsh` and swap in your host address;
@@ -96,21 +97,20 @@ automatically, and the three tags can point at three different versions:
 > - container health checks are **unaffected** (TCP probe, and `probe-ready.js` explicitly treats
 >   "any status code" as the HTTP stack being ready).
 >
-> 📌 **Upgrading from `0.2.2-rc.1` to `0.2.2-rc.3` needs no session backup**: both versions report
+> 📌 **Upgrading from `0.2.2-rc.3` to `0.2.2-rc.5` needs no session backup**: both versions report
 > `SESSION_FORMAT_VERSION` 4 and add no migration package (unlike the one-way V3→V4 migration in
 > 0.1.6→0.1.7). The contract-by-contract review lives in
-> `docs/analysis/2026-11-16-dsh-0.2.2-rc.3-适配分析.md` (Chinese).
-> Packages went +14/−7 (331 → 338), but **only 6 of the new ones actually land here** (the other 8
-> do not, including the three cua packages that came back).
-> ⚠️ **3 of the 7 removed packages had actually been loaded** (unlike last round) and were each
-> checked: `office-to-pdf` → folded into `dsh-office-kit` (a capability superset);
-> `api-account-controller` and `deepseek-account-platform` → folded into `dsh-deepseek-account`.
-> **All three are consolidation refactors, not capability loss.** The rendered config differs by
-> 63 lines (10 entries added, 2 removed), all explainable; this project references none of them.
-> ⚠️ `RETIRED_BUNDLES` **gained one entry**, `@deepseek-ai/dsh-experimental-agent-team-profile`;
-> this project's profile lists only `dsh-base` + `dsh-web-app`, so it is unaffected.
+> `docs/analysis/2026-12-11-dsh-0.2.2-rc.5-适配分析.md` (Chinese).
+> ✅ **Package-level change is zero** (338 → 338, nothing added or removed) — the cleanest
+> package-level comparison of any round so far.
+> ✅ **The rendered config differs by exactly 1 line** (entries 310 → 310, **zero added or removed**):
+> upstream dropped `searchProvider: deepseek-search-api` from the `web` entry. That is not a
+> capability loss but a **selection-logic upgrade** — rc.3's `selectSearchProvider()` could only use
+> the hard-coded config value, while rc.5 selects by **model route** at call time
+> (DeepSeek models → `deepseek-official`, other routes → `deepseek-search-api`).
+> `RETIRED_BUNDLES` is identical between the two versions and this project references none of it.
 > This project's **auth-plugin injection chain was verified end to end**, with its plugin block
-> byte-identical across alpha.4, rc.2, alpha.2 and rc.1.
+> byte-identical across alpha.4, rc.2, alpha.2, rc.1 and rc.3.
 >
 > 📌 The table above is a **snapshot in time**: dist-tags are assigned by hand and can change at any
 > moment — for "where do they point right now", trust the live output of the command in the tip below.
