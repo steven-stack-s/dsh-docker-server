@@ -166,13 +166,12 @@ FROM base AS runtime
 # 构建时锁定的 dsh / pnpm 版本。用 build-arg 覆盖即可换版本：--build-arg DSH_VERSION=1.2.3
 #
 # 【为什么不用 latest】npm 的 dist-tag 是发布者手动指定的别名，**不会自动前进**。
-# 当前三个 tag 的实测指向（2026-12-11 核对 npm dist-tags）：
-#   latest -> 0.2.2-rc.5    （稳定推荐版 —— **正是本镜像锁定的版本**）
-#   next   -> 0.2.2-rc.5    （rc 线，与 latest 同一版本）
-#   alpha  -> 0.2.3-alpha.4 （预览线，已进入 0.2.3 新数字段）
-# 注：0.2.2-rc.5 已转正为 latest，本镜像锁到的是上游自己的稳定推荐版。但"必须钉死显式
-#     版本号"的结论不变 —— latest 是会漂移的别名（上一轮就出现过锁定版本比 latest 领先
-#     两个补丁的情况，再往前一轮又恰好相等）。
+# 当前三个 tag 的实测指向（2026-12-16 核对 npm dist-tags）：
+#   latest -> 0.3.0-rc.2    （稳定推荐版 —— **正是本镜像锁定的版本**）
+#   next   -> 0.3.0-rc.2    （rc 线，与 latest 同一版本）
+#   alpha  -> 0.3.0-alpha.1 （预览线；0.2.3 那条线只有 alpha、没有 rc）
+# 注：0.2.3 数字段**只有 alpha**（0.2.3-alpha.1..4），从未发布 rc；上游直接跳到 0.3.0
+#     并出了 rc.1 / rc.2。所以本次是**跨数字段**升级（0.2.2 → 0.3.0），不是同线小步。
 # 用 latest 会带来两个真问题：
 #   1) 与 docker-compose.yml 的默认值不一致 —— 不传 DSH_VERSION 时，
 #      docker build 与 docker compose build 会产出不同 dsh 版本的镜像；
@@ -181,47 +180,61 @@ FROM base AS runtime
 # 注意：rc/alpha 版本必须写全版本号 —— 别指望 latest 能解析到它们（本轮 latest 恰好就是
 # rc.5，但那只是"这一段时间"的状态，下次上游前进后 latest 就会指向别处）。
 #
-# 【为什么是 0.2.2-rc.5】（本次是**同数字段内的 rc 线前进**：rc.3 → rc.5）
-#   上一轮锁的是 0.2.2-rc.3；本轮跟随到 rc 线最新版 rc.5（中间跨过 rc.4）。
-#   · **稳定性线不变**（仍 rc 线），只是同线向前推进两个补丁版本。
-#   · ✅ **0.2.2-rc.5 已转正为 `latest`（也是 `next`）** —— 锁到的是上游自己的稳定推荐版。
-#     这与 rc.3 那轮"领先 latest 两个补丁"不同，但不改变结论：latest 是漂移别名，
-#     三轮里出现了三种相对关系（相等 / 领先 / 相等），正说明不能依赖它。
+# 【为什么是 0.3.0-rc.2】（本次是**跨数字段升级**：0.2.2 → 0.3.0，中间跨过整个 0.2.3）
+#   上一轮锁的是 0.2.2-rc.5。上游随后走了这样一条线：
+#     0.2.3-alpha.1..4（**从未发布 rc**） → 0.3.0-alpha.1 → 0.3.0-rc.1 → 0.3.0-rc.2
+#   所以本轮不是同线小步，而是**跨数字段**的大升级：0.2.3 那条 alpha 线整个被跳过，
+#   0.3.0 的 alpha.1 / rc.1 也一并包含进来（核对范围 = rc.5 → 0.3.0-rc.2 全量）。
+#   · ✅ **0.3.0-rc.2 是 `latest`（也是 `next`）** —— 锁到的是上游的稳定推荐版。
 #   · **--public-url 仍在**：chunk 名与历次**完全相同**（public-url-D_dMK-yI.js），
 #     parsePublicUrl 仍在 dsh-web-app 的 startup.js / index.js；真实启动实测打印带 token 的
 #     地址。跟随新版**不会失去**本项目长期依赖的那项能力。
-#   逐契约核对结论（完整分析见 docs/analysis/2026-12-11-dsh-0.2.2-rc.5-适配分析.md）：
-#   · **无会话/设置数据换代**：SESSION_FORMAT_VERSION 两版均为 4、迁移包集合完全相同
-#     （catalog + v0-to-v1..v3-to-v4，无新增）→ 本次**无需备份会话**。
-#   · hmr 条目**逐字节相同**；nodeLinker: hoisted 未变；CLI 透传计数 2、settings 行仍在
-#     渲染第 63 行；--patch 叠加层语义未变（对既有 settings 行实测生效）。
-#     ⚠ 沿用上一轮的教训：rc.3 起 dsh/lib/bin.js 已**拆成带哈希的分块文件**
-#     （bin-CwxESKe-.js 等），grep 契约必须用 `bin*.js` 通配或改用功能实测，
-#     否则会误判成"能力被移除"。
-#   · `RETIRED_BUNDLES` **两版完全相同**（schedule-bundle + experimental-agent-team-profile，
-#     后者自 rc.3 起就在），本项目均零引用。
-#   · ✅ **包级零变化**（338 → 338，**无任何新增、无任何移除包**）—— 这是历次升级中
-#     最干净的一次包级对照。因此渲染层的"实际装载面"也就没有包级增删要考虑。
-#   · ✅ **渲染配置差异仅 1 行**（1288 → 1287 行，条目 **310 → 310 零增删**）：
-#       - searchProvider: deepseek-search-api   ← 这一行被上游从 `web` 条目里**删掉**
-#     这不是能力丢失，而是**选择逻辑升级**：
-#       - rc.3 的 `selectSearchProvider()` 不接受参数，只能用配置里写死的 provider；
-#       - rc.5 的签名为 `selectSearchProvider(llmProvider)`，未配置时按**模型路由**动态选：
-#         DeepSeek 模型 → `deepseek-official`，其它路由 → `deepseek-search-api`
-#         （两条常量实测位于 dsh-web/lib/index.js）。
-#     即从"硬编码指定"变为"按路由智能选择"，属**增强**。本项目未设置该配置项、也未引用
-#     searchProvider 相关变量，故行为由上游默认逻辑决定，无需本项目干预。
+#   逐契约核对结论（完整分析见 docs/analysis/2026-12-16-dsh-0.3.0-rc.2-适配分析.md）：
+#   · ✅ **无会话/设置数据换代**（这一点对跨数字段升级最关键）：SESSION_FORMAT_VERSION
+#     两版**均为 4**、迁移包集合完全相同（catalog + v0-to-v1..v3-to-v4，无新增）
+#     → 本次**无需备份会话**。与 0.1.6→0.1.7 那次的「V3→V4 单向迁移、必须备份」性质不同。
+#     ⚠ 仍要留意存储实现换了：渲染里 `session` 条目从 dsh-session 换成了 dsh-session-store，
+#     且新增 dsh-session-persistence-sqlite 等包；但默认持久化后端仍是 jsonl
+#     （session-persistence-jsonl，root=dshHomePath('sessions')，与旧版同），故数据可读。
+#   · hmr 条目**逐字节相同**；nodeLinker: hoisted 未变；CLI 透传计数 2（用 bin*.js 通配，
+#     bin.js 自 rc.3 起已拆成哈希分块）；--dump-config 可用；--patch 叠加层语义未变
+#     （对既有 settings 行实测生效）。settings 行仍在渲染中（行号 63 → 68，因上游新增条目）。
+#   · ⚠ **RETIRED_BUNDLES 从 2 项扩到 4 项**（定义变成多行数组，旧的单行正则 grep 会匹配不到
+#     —— 别误判成被删除）：新增 `dsh-personalized-recommendations` 与
+#     `dsh-deepseek-chat-import`。本项目对 4 项**均零引用**（仅 CHANGELOG 文档提及），
+#     故零影响。注意 `deepseek-chat-import` 虽被标为 retired bundle，但仍由 dsh-web-app 的
+#     patch 装载为普通条目（两者不冲突：retired 只影响 profile 的 bundle 列表）。
+#   · 包级 **+60 / −9**（338 → 389）。新增 60 个里**只有 31 个会真正装载**（在
+#     dsh-base / dsh-web-app 的 bundle patch 里有 name: 条目），其余 29 个是可选/实验 bundle。
+#     移除 9 个中**有 6 个曾被装载**，已逐个查替代关系（见下）。
+#   · ⚠ **移除 6 个曾装载包，全部确认是重构/改名，不是能力丢失**：
+#     - dsh-tool-executor-native → dsh-tool-registry-native（描述对照：Native tool execution
+#       plugin → Native tool registry plugin）
+#     - dsh-tool-executor-ptc → dsh-tool-registry-ptc（描述逐字相同）
+#     - dsh-tool-office → dsh-tool-document（描述逐字相同："Model-facing Office tools..."）
+#     - dsh-tool-working-directory → dsh-working-directory-context（读/改工作目录 → 运行时上下文）
+#     - dsh-client-ui-settings-plugins → dsh-client-ui-slots / ui-primitives / ui-react
+#       （设置面板插件页被 UI 基础库重构吞并）
+#     - dsh-client-ui-settings-plugin-inventory → 同上（并入新 UI 基座）
+#     另 3 个移除包（dsh-cua-bundle / dsh-personalized-recommendations / libreoffice-kit-wasm）
+#     在 rc.5 **本来就没被装载**，故零影响。
+#   · ✅ **渲染配置差异 270 行**（1287 → 1419 行，条目 **310 → 353**，新增 52 / 移除 9 / 净 +43）。
+#     其中约 40 行**只是 YAML 引号风格变化**（上游把 `!!js '...'` 统一成 `!!js "..."`，
+#     语义等价），其余是真实条目变化（含大量 UI/exec-host/session 新组件与 0.3.0 新功能）。
+#     本项目对全部变化条目**引用数均为 0**。
 #   · **GUI 认证行为与历次一致**（无新增变化）：裸访问 401、带 token 303 下发 cookie、
-#     之后 cookie 访问 200、未认证 API 403 —— 四项与 rc.3 实测完全相同。用户访问指引
-#     **不需要变更**。健康检查仍不受影响（HEALTHCHECK 是 TCP 探测；probe-ready.js 的 L2
-#     明确"任何状态码都算 HTTP 栈就绪"，L4 四个失败标志都不匹配 401 正文）。
+#     cookie 访问 200、未认证 API 403 —— 四项实测与 rc.5 完全相同。新增的
+#     dsh-host-authentication-token / dsh-deepseek-auth / dsh-cli-account 等认证相关包
+#     已装载但行为不改变既有的 token 门控（实测确认）。用户访问指引**不需要变更**。
+#     健康检查仍不受影响（HEALTHCHECK 是 TCP 探测；probe-ready.js 的 L2 明确
+#     "任何状态码都算 HTTP 栈就绪"，L4 四个失败标志都不匹配 401 正文）。
 #   · ✅ **本项目核心耦合点（认证插件注入链路）已端到端实测**：profile bundles 加
 #     @xgone/dsh-remote + cordis.patch.yml 写 `- id: remote` 覆盖 config，插件段与
-#     alpha.4 / rc.2 / alpha.2 / rc.1 / rc.3 **六方逐字节一致**（8 行 / 163 字节）；
+#     alpha.4 / rc.2 / alpha.2 / rc.1 / rc.3 / rc.5 **七方逐字节一致**（8 行 / 163 字节）；
 #     真实启动带 cookie 访问 200、未认证 API 仍在远端插件门控下 403。
 #   ⚠ 注意 DSH_PUBLIC_URL_MIN_VERSION 是**能力起点**、与本 ARG 语义不同，**不跟着升**
 #     （见 scripts/librescue.sh 的说明）。
-ARG DSH_VERSION=0.2.2-rc.5
+ARG DSH_VERSION=0.3.0-rc.2
 # pnpm 同样钉死：latest 会在不同时间解析到不同版本（实测 2026-09-22 为 12.5.1），
 # 与 DSH_VERSION 的漂移风险同理 —— 同一份 Dockerfile 不该构建出不同的 pnpm。
 # 要升级改这一处，或构建时传 --build-arg PNPM_VERSION=<版本>。

@@ -6,6 +6,59 @@
 
 ## [Unreleased]
 
+## [v0.6.11-dsh-0.3.0-rc.2] - 2026-12-16
+
+### Changed
+- **DSH 升级到 `0.3.0-rc.2`**（`Dockerfile` 的 `ARG DSH_VERSION`），从 `0.2.2-rc.5` 出发，
+  **跨数字段升级**（0.2.2 → 0.3.0）。上游 `0.2.3` 数字段**只有 alpha、从未发布 rc**
+  （`0.2.3-alpha.1..4`），随后直接跳到 `0.3.0`（alpha.1 → rc.1 → rc.2）。所以本轮跨过了
+  整个 0.2.3 线与 0.3.0 的 alpha.1 / rc.1，核对范围是 `rc.5 → 0.3.0-rc.2` 的全量。
+  - ✅ **`0.3.0-rc.2` 已转正为 `latest`（也是 `next`）**——锁到的是上游的稳定推荐版。
+  - ✅ **`--public-url` 仍在**：chunk 名与历次**完全相同**（`public-url-D_dMK-yI.js`），
+    `parsePublicUrl` 仍在 `dsh-web-app` 的 `startup.js`/`index.js`；真实启动实测打印带 token 的地址。
+  - ✅ **无会话/设置数据换代**（对跨数字段升级这点最关键）：`SESSION_FORMAT_VERSION` 两版
+    **均为 4**、迁移包集合完全相同（`catalog` + `v0-to-v1`..`v3-to-v4`，无新增）→
+    **本次升级不需要备份会话**。
+    ⚠️ 但**存储实现换了**：渲染里 `session` 条目从 `dsh-session` 变为 `dsh-session-store`，
+    并新增 `dsh-session-persistence-sqlite` 等包；**默认持久化后端仍是 jsonl**
+    （`session-persistence-jsonl`，root=`dshHomePath('sessions')`，与旧版相同），数据可读。
+  - ⚠️ **`RETIRED_BUNDLES` 从 2 项扩到 4 项**：新增 `dsh-personalized-recommendations` 与
+    `dsh-deepseek-chat-import`。定义变成**多行数组**，旧的单行正则 grep 会匹配不到（别误判成
+    被删除）。本项目对 4 项**均零引用**（仅 CHANGELOG 文档提及），零影响。
+  - **包级 +60 / −9**（338 → 389）。**60 个新增里只有 31 个会真正装载**（在
+    `dsh-base` / `dsh-web-app` 的 bundle patch 里有 `name:` 条目），其余 29 个是可选/实验 bundle。
+  - ⚠️ **移除 9 个中有 6 个曾被装载**，已逐个核查，确认全部是重构/改名、**不是能力丢失**：
+    - `dsh-tool-executor-native` → `dsh-tool-registry-native`
+    - `dsh-tool-executor-ptc` → `dsh-tool-registry-ptc`（描述逐字相同）
+    - `dsh-tool-office` → `dsh-tool-document`（描述逐字相同）
+    - `dsh-tool-working-directory` → `dsh-working-directory-context`
+    - `dsh-client-ui-settings-plugins` / `dsh-client-ui-settings-plugin-inventory` → 被新 UI
+      基座（`dsh-client-ui-slots` / `-primitives` / `-react`）重构吞并
+    另 3 个移除包（`dsh-cua-bundle` / `dsh-personalized-recommendations` / `libreoffice-kit-wasm`）
+    在 rc.5 本来就没被装载，故零影响。
+  - ✅ **渲染配置差异 270 行**（1287 → 1419 行，条目 **310 → 353**，新增 52 / 移除 9 / 净 +43）。
+    其中**约 40 行只是 YAML 引号风格变化**（上游把 `!!js '...'` 统一成 `!!js "..."`，语义等价），
+    其余是真实条目变化。本项目对全部变化条目**引用数均为 0**。
+  - **GUI 认证行为与历次一致**（无新增变化）：裸访问 `401`、带 token `303` 下发 cookie、
+    cookie 访问 `200`、未认证 API `403` —— 四项实测与 `rc.5` 完全相同。新增的
+    `dsh-host-authentication-token`、`dsh-deepseek-auth`、`dsh-cli-account`、`dsh-mcp-account`
+    等认证相关包已装载，但**不改变**既有的 token 门控行为（已实测确认）。用户访问指引**无需变更**。
+  - `hmr` 条目**逐字节相同**；`nodeLinker: hoisted` 未变；CLI 透传计数 2（用 `bin*.js` 通配，
+    `bin.js` 自 rc.3 起已拆成哈希分块）；`--dump-config` 可用；`--patch` 叠加层语义未变
+    （对既有 `settings` 行实测生效）。`settings` 行仍在渲染中（行号 63 → 68，因上游新增条目）。
+
+### Verified
+- 真机（Docker 29.1.3）构建并全硬化启动：只读根 FS + `--cap-drop ALL`
+  （仅补 CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID）+ `no-new-privileges` + 三卷挂载
+  → 容器 `Up (healthy)`，启动日志**零 warning / 零 error**，首启一次到位（无 EACCES、
+  无 lifeboat、无需手动重启），seed→卷升级链路正确，镜像内 seed 自证 `0.3.0-rc.2`。
+- 全量门禁 `scripts/t/test-*.sh` 在真机 node 容器内 **39/39 PASS、0 FAIL**；
+  e2e 容器自检（`e2e-container-selftest.sh`）**PASS**。
+- 认证插件注入链路端到端实测：插件段与 `alpha.4` / `rc.2` / `alpha.2` / `rc.1` / `rc.3` / `rc.5`
+  **七方逐字节一致**（8 行 / 163 字节）；真实启动带 cookie 访问 `200`、未认证 API `403`。
+- 本地沙箱因 `/data/dsh` 不可写而有环境性失败（`spill-local` 的 EACCES 历次都有，
+  已确证与本次改动无关）。
+
 ## [v0.6.10-dsh-0.2.2-rc.5] - 2026-12-11
 
 ### Changed
