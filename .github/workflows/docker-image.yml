@@ -105,6 +105,24 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: sh scripts/ci-image-tags.sh >> "$GITHUB_OUTPUT"
 
+      # ---- 每次打包都查询预装认证插件的最新版本（@xgone/dsh-remote）----
+      # 默认认证插件的版本由 Dockerfile 的 ARG REMOTE_PLUGIN_VERSION 决定；本步骤在每次
+      # build 前用 npm view 查一次 dist-tags.latest，并把解析结果作为 build-arg 传入。
+      # 注意：该值同时参与 buildkit 的缓存键 —— 插件发新版时 build-arg 变化，会令
+      # 插件安装层缓存失效，从而真正把新版本装进 seed（否则可能命中旧缓存继续用旧插件）。
+      # 查不到版本时直接让构建失败（不允许静默回落旧版本）。
+      - name: Resolve latest preinstalled plugin version
+        id: plugin_meta
+        run: |
+          pkg="$(sed -n 's/^ARG REMOTE_PLUGIN_NAME=\(.*\)$/\1/p' Dockerfile | head -n1)"
+          [ -n "$pkg" ] || { echo "::error::无法从 Dockerfile 读取 ARG REMOTE_PLUGIN_NAME"; exit 1; }
+          ver="$(npm view "$pkg" dist-tags.latest 2>/dev/null || true)"
+          case "$ver" in
+            ''|*[!0-9A-Za-z.-]*) echo "::error::无法解析 $pkg 的最新版本（npm view 返回 '$ver'）"; exit 1 ;;
+          esac
+          echo "plugin_version=$ver" >> "$GITHUB_OUTPUT"
+          echo "latest $pkg = $ver"
+
       # ---- 诊断：build 开始时戳个时间戳，供末尾的 summary 步骤算总耗时 ----
       - name: Mark build start
         run: date -u +%s > /tmp/build_start_epoch
@@ -118,9 +136,11 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             DSH_VERSION=${{ steps.meta.outputs.dsh_version }}
+            REMOTE_PLUGIN_VERSION=${{ steps.plugin_meta.outputs.plugin_version }}
           labels: |
             org.opencontainers.image.version=${{ steps.meta.outputs.proj_version }}
             org.opencontainers.image.dsh-version=${{ steps.meta.outputs.dsh_version }}
+            org.opencontainers.image.dsh-remote-version=${{ steps.plugin_meta.outputs.plugin_version }}
           # 缓存策略：tag 构建启用 gha 缓存；分支构建当前 no-cache（保守选择）。
           # 历史理由已作废：分支构建的 DSH_VERSION 曾恒为字符串 "latest"，复用缓存会让
           # `npm install -g @deepseek-ai/dsh@latest` 那层命中旧缓存、不再跟随 npm 最新版。

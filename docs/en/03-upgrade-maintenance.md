@@ -70,56 +70,49 @@ automatically, and the three tags can point at three different versions:
 
 | tag | Points at (checked 2026-12-17) | Meaning |
 |---|---|---|
-| `latest` | `0.3.0-rc.3` | Stable recommendation (**has moved on; this image still pins `0.3.0-rc.2`**) |
+| `latest` | `0.3.0-rc.3` | Stable recommendation (**exactly the version this image pins**) |
 | `next` | `0.3.0-rc.3` | Candidate (the rc line, same version as latest) |
 | `alpha` | `0.3.0-alpha.1` | Preview |
-| `pinned` | `0.3.0-rc.2` | **Version this image currently pins** (not a dist-tag; listed to state the pin) |
+| `pinned` | `0.3.0-rc.3` | **Version this image currently pins** (not a dist-tag; listed to state the pin) |
 
-> ℹ️ **`latest`/`next` have moved from `0.3.0-rc.2` to `0.3.0-rc.3`.** This image still pins
-> `0.3.0-rc.2`: this round only fixes the auth-plugin seed (`@xgone/dsh-remote@0.4.5`) and its
-> DSH 0.3.0 WebSocket compatibility issue, without a DSH upgrade; moving to rc.3 needs its own
-> adaptation round. `0.3.0-rc.2` was `latest`/`next` at the previous release and was upstream's
-> stable recommendation then. Still install with the full version (`@0.3.0-rc.2`): `latest` is a
-> drifting alias. Verify with `docker exec dsh dsh --version`.
+> ✅ **`0.3.0-rc.3` has graduated to `latest`** — what this image pins is upstream's own stable
+> recommendation. Still install with the full version (`@0.3.0-rc.3`): `latest` is a drifting
+> alias. Verify with `docker exec dsh dsh --version`.
 >
-> ⚠️ **This is a cross-numeric-line upgrade (0.2.2 → 0.3.0).** Upstream's `0.2.3` line shipped
-> **only alphas and never an rc** (`0.2.3-alpha.1..4`), then jumped to `0.3.0`
-> (alpha.1 → rc.1 → rc.2). So this round skips the whole 0.2.3 line plus 0.3.0's alpha and rc.1.
-> `--public-url` is still present (same chunk name as every prior round), so the capability this
-> project has long relied on is unchanged (see section 3.6 of
+> 📌 Why `0.3.0-rc.3`: last round pinned `0.3.0-rc.2`; this round **advances within the same line**
+> (`0.3.0`: alpha.1 → rc.1 → rc.2 → rc.3). `--public-url` is still present (same chunk name as every
+> prior round), so the capability this project has long relied on is unchanged (see section 3.6 of
 > [07 · Environment variables](07-environment-variables.md)).
 >
-> ⚠️ **The GUI still requires a token (unchanged from prior rounds).** Requests **without** a token
-> return **`401`**; a request **with** the token returns `303` and sets a `HttpOnly` + `SameSite`
-> cookie, after which the cookie carries the session. All four probes (bare 401 / token 303 /
-> cookie 200 / unauthenticated API 403) match `rc.5` exactly. New auth-related packages
-> (`dsh-host-authentication-token`, `dsh-deepseek-auth`, ...) are now loaded but were verified
-> **not** to change the existing token gate. How to get in:
+> 🔌 **The auth-plugin seed now resolves "latest" at every build**: the `Dockerfile`'s
+> `ARG REMOTE_PLUGIN_VERSION` default changed from a pinned version to `latest` — each build runs
+> `npm view @xgone/dsh-remote dist-tags.latest` to resolve the concrete version before preinstalling
+> (the build log prints `[seed] resolved latest …`). The CI `build-and-push` job also queries it
+> before the build and passes it as a build-arg (a change invalidates the buildkit cache). Pin a
+> version by passing `--build-arg REMOTE_PLUGIN_VERSION=<version>`; **empty** still builds an image
+> without the plugin.
+>
+> ⚠️ **GUI auth behaviour** (with the auth plugin 0.4.5 installed): a **bare `GET /` returns `200`**
+> (the plugin's own login page), while an unauthenticated `/api` returns `401`; a request **with**
+> the token returns `303` and sets a `HttpOnly` + `SameSite` cookie, after which a cookie request to
+> `/` is `200` and to `/api` is `403` (plugin permission gate). Without the plugin
+> (`DSH_SETUP_REMOTE=off`) a bare request gets dsh's own `401`. Container health checks are
+> **unaffected** (TCP probe, and `probe-ready.js` explicitly treats "any status code" as the HTTP
+> stack being ready). How to get in:
 > - with `DSH_PUBLIC_URL` set, the startup log prints the **external address + token** — clickable as is;
 > - without it, the log prints the in-container `127.0.0.1` + token; take the token from
 >   `docker logs dsh` and swap in your host address;
-> - the token is not bound to the Host authority, so going through socat from the host still works;
-> - container health checks are **unaffected** (TCP probe, and `probe-ready.js` explicitly treats
->   "any status code" as the HTTP stack being ready).
+> - the token is not bound to the Host authority, so going through socat from the host still works.
 >
-> 📌 **Upgrading from `0.2.2-rc.5` to `0.3.0-rc.2` needs no session backup** (the key point for a
-> cross-line upgrade): both versions report `SESSION_FORMAT_VERSION` **4** and add no migration
-> package (unlike the one-way V3→V4 migration in 0.1.6→0.1.7). The contract-by-contract review
-> lives in `docs/analysis/2026-12-16-dsh-0.3.0-rc.2-适配分析.md` (Chinese).
-> ⚠️ The **storage implementation did change**: the rendered `session` entry moved from
-> `dsh-session` to `dsh-session-store`, with new packages such as
-> `dsh-session-persistence-sqlite`; but the **default persistence backend is still jsonl**
-> (`session-persistence-jsonl`, root `dshHomePath('sessions')`, as before), so data remains readable.
-> Packages went **+60 / −9** (338 → 389); only **31 of the 60 new ones actually land here**.
-> Of the 9 removed, **6 had been loaded** and were each checked to be a rename/refactor
-> (`tool-executor-*` → `tool-registry-*`, `tool-office` → `tool-document`,
-> `tool-working-directory` → `working-directory-context`, the two settings UI packages → the new
-> UI foundation) — **not capability loss**. ⚠️ `RETIRED_BUNDLES` **grew from 2 to 4 entries**
-> (adding `dsh-personalized-recommendations`, `dsh-deepseek-chat-import`); this project references
-> none of the four. The rendered config differs by 270 lines (entries 310 → 353; 52 added, 9 removed,
-> net +43), about 40 of which are only YAML quote-style changes; this project references none of
-> the changed entries. This project's **auth-plugin injection chain was verified end to end**, with
-> its plugin block byte-identical across alpha.4, rc.2, alpha.2, rc.1, rc.3 and rc.5.
+> 📌 **Upgrading from `0.3.0-rc.2` to `0.3.0-rc.3` needs no session backup**: both versions report
+> `SESSION_FORMAT_VERSION` **4** and add no migration package (unlike the one-way V3→V4 migration in
+> 0.1.6→0.1.7). The contract-by-contract review lives in
+> `docs/analysis/2026-12-17-dsh-0.3.0-rc.3-适配分析.md` (Chinese).
+> Packages went **389 → 389 (nothing added or removed)**; the rendered config differs by 10 lines
+> (entries 353 → 355, adding `optional-working-directory-context` and the `tool-registry-native`
+> allow config, both inside agent presets), and this project references none of the added entries.
+> This project's **auth-plugin injection chain was verified end to end**, with its plugin block
+> byte-identical across alpha.4, rc.2, alpha.2, rc.1, rc.3, rc.5 and 0.3.0-rc.2 (8 lines / 163 bytes).
 >
 > 📌 The table above is a **snapshot in time**: dist-tags are assigned by hand and can change at any
 > moment — for "where do they point right now", trust the live output of the command in the tip below.

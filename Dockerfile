@@ -169,94 +169,54 @@ FROM base AS runtime
 # 当前三个 tag 的实测指向（2026-12-17 核对 npm dist-tags）：
 #   latest -> 0.3.0-rc.3
 #   next   -> 0.3.0-rc.3
-#   alpha  -> 0.3.0-alpha.1 （预览线；0.2.3 那条线只有 alpha、没有 rc）
-# 本镜像本轮仍锁定 0.3.0-rc.2：本次只修复认证插件 seed 与 DSH 0.3.0 的 WebSocket
-# 兼容问题（见下方 REMOTE_PLUGIN_VERSION），不夹带 DSH 本体升级；升级 DSH 需另做
-# 一轮逐契约适配与真机核对。
-# 注：0.2.3 数字段**只有 alpha**（0.2.3-alpha.1..4），从未发布 rc；上游直接跳到 0.3.0
-#     并出了 rc.1 / rc.2。所以本次是**跨数字段**升级（0.2.2 → 0.3.0），不是同线小步。
+#   alpha  -> 0.3.0-alpha.1
 # 用 latest 会带来两个真问题：
 #   1) 与 docker-compose.yml 的默认值不一致 —— 不传 DSH_VERSION 时，
 #      docker build 与 docker compose build 会产出不同 dsh 版本的镜像；
 #   2) 默认值随 npm 上的 tag 变动而静默漂移，同一份 Dockerfile 在不同时间构建出不同版本。
 # 故这里钉死一个显式版本；要升级就改这一处，或在 compose/.env 里传 DSH_VERSION 覆盖。
-# 注意：rc/alpha 版本必须写全版本号 —— 别指望 latest 能解析到它们（本轮 latest 恰好就是
-# rc.5，但那只是"这一段时间"的状态，下次上游前进后 latest 就会指向别处）。
+# 注意：rc/alpha 版本必须写全版本号 —— latest 可能指向 rc 线，但那是会漂移的状态。
 #
-# 【为什么是 0.3.0-rc.2】（本次是**跨数字段升级**：0.2.2 → 0.3.0，中间跨过整个 0.2.3）
-#   上一轮锁的是 0.2.2-rc.5。上游随后走了这样一条线：
-#     0.2.3-alpha.1..4（**从未发布 rc**） → 0.3.0-alpha.1 → 0.3.0-rc.1 → 0.3.0-rc.2
-#   所以本轮不是同线小步，而是**跨数字段**的大升级：0.2.3 那条 alpha 线整个被跳过，
-#   0.3.0 的 alpha.1 / rc.1 也一并包含进来（核对范围 = rc.5 → 0.3.0-rc.2 全量）。
-#   · ✅ **0.3.0-rc.2 是上一轮发布时的 `latest`（也是 `next`，现已推进到 rc.3）** ——
-#     本轮不跟随；锁定的仍是经过上轮完整核对与真机验证的 rc.2。
-#   · **--public-url 仍在**：chunk 名与历次**完全相同**（public-url-D_dMK-yI.js），
-#     parsePublicUrl 仍在 dsh-web-app 的 startup.js / index.js；真实启动实测打印带 token 的
-#     地址。跟随新版**不会失去**本项目长期依赖的那项能力。
-#   逐契约核对结论（完整分析见 docs/analysis/2026-12-16-dsh-0.3.0-rc.2-适配分析.md）：
-#   · ✅ **无会话/设置数据换代**（这一点对跨数字段升级最关键）：SESSION_FORMAT_VERSION
-#     两版**均为 4**、迁移包集合完全相同（catalog + v0-to-v1..v3-to-v4，无新增）
-#     → 本次**无需备份会话**。与 0.1.6→0.1.7 那次的「V3→V4 单向迁移、必须备份」性质不同。
-#     ⚠ 仍要留意存储实现换了：渲染里 `session` 条目从 dsh-session 换成了 dsh-session-store，
-#     且新增 dsh-session-persistence-sqlite 等包；但默认持久化后端仍是 jsonl
-#     （session-persistence-jsonl，root=dshHomePath('sessions')，与旧版同），故数据可读。
-#   · hmr 条目**逐字节相同**；nodeLinker: hoisted 未变；CLI 透传计数 2（用 bin*.js 通配，
-#     bin.js 自 rc.3 起已拆成哈希分块）；--dump-config 可用；--patch 叠加层语义未变
-#     （对既有 settings 行实测生效）。settings 行仍在渲染中（行号 63 → 68，因上游新增条目）。
-#   · ⚠ **RETIRED_BUNDLES 从 2 项扩到 4 项**（定义变成多行数组，旧的单行正则 grep 会匹配不到
-#     —— 别误判成被删除）：新增 `dsh-personalized-recommendations` 与
-#     `dsh-deepseek-chat-import`。本项目对 4 项**均零引用**（仅 CHANGELOG 文档提及），
-#     故零影响。注意 `deepseek-chat-import` 虽被标为 retired bundle，但仍由 dsh-web-app 的
-#     patch 装载为普通条目（两者不冲突：retired 只影响 profile 的 bundle 列表）。
-#   · 包级 **+60 / −9**（338 → 389）。新增 60 个里**只有 31 个会真正装载**（在
-#     dsh-base / dsh-web-app 的 bundle patch 里有 name: 条目），其余 29 个是可选/实验 bundle。
-#     移除 9 个中**有 6 个曾被装载**，已逐个查替代关系（见下）。
-#   · ⚠ **移除 6 个曾装载包，全部确认是重构/改名，不是能力丢失**：
-#     - dsh-tool-executor-native → dsh-tool-registry-native（描述对照：Native tool execution
-#       plugin → Native tool registry plugin）
-#     - dsh-tool-executor-ptc → dsh-tool-registry-ptc（描述逐字相同）
-#     - dsh-tool-office → dsh-tool-document（描述逐字相同："Model-facing Office tools..."）
-#     - dsh-tool-working-directory → dsh-working-directory-context（读/改工作目录 → 运行时上下文）
-#     - dsh-client-ui-settings-plugins → dsh-client-ui-slots / ui-primitives / ui-react
-#       （设置面板插件页被 UI 基础库重构吞并）
-#     - dsh-client-ui-settings-plugin-inventory → 同上（并入新 UI 基座）
-#     另 3 个移除包（dsh-cua-bundle / dsh-personalized-recommendations / libreoffice-kit-wasm）
-#     在 rc.5 **本来就没被装载**，故零影响。
-#   · ✅ **渲染配置差异 270 行**（1287 → 1419 行，条目 **310 → 353**，新增 52 / 移除 9 / 净 +43）。
-#     其中约 40 行**只是 YAML 引号风格变化**（上游把 `!!js '...'` 统一成 `!!js "..."`，
-#     语义等价），其余是真实条目变化（含大量 UI/exec-host/session 新组件与 0.3.0 新功能）。
-#     本项目对全部变化条目**引用数均为 0**。
-#   · **GUI 认证行为与历次一致**（无新增变化）：裸访问 401、带 token 303 下发 cookie、
-#     cookie 访问 200、未认证 API 403 —— 四项实测与 rc.5 完全相同。新增的
-#     dsh-host-authentication-token / dsh-deepseek-auth / dsh-cli-account 等认证相关包
-#     已装载但行为不改变既有的 token 门控（实测确认）。用户访问指引**不需要变更**。
-#     健康检查仍不受影响（HEALTHCHECK 是 TCP 探测；probe-ready.js 的 L2 明确
-#     "任何状态码都算 HTTP 栈就绪"，L4 四个失败标志都不匹配 401 正文）。
-#   · ✅ **本项目核心耦合点（认证插件注入链路）已端到端实测**：profile bundles 加
-#     @xgone/dsh-remote + cordis.patch.yml 写 `- id: remote` 覆盖 config，插件段与
-#     alpha.4 / rc.2 / alpha.2 / rc.1 / rc.3 / rc.5 **七方逐字节一致**（8 行 / 163 字节）；
-#     真实启动带 cookie 访问 200、未认证 API 仍在远端插件门控下 403。
+# 【为什么是 0.3.0-rc.3】（同线前进：rc.2 → rc.3）
+#   · 上游 0.3.0 线：alpha.1 → rc.1 → rc.2 → **rc.3**（当前 latest/next）
+#   · **--public-url 仍在**：chunk 名不变（public-url-D_dMK-yI.js），parsePublicUrl 仍在
+#     dsh-web-app 的 startup.js / index.js；真实启动实测打印带 token 的地址
+#   · **无会话/设置数据换代**：SESSION_FORMAT_VERSION 两版均为 4、迁移包集合完全相同
+#     → 无需备份会话
+#   · **包级 389 → 389**（无新增、无移除包）
+#   · **渲染配置差异 10 行**（1419 → 1429 行；条目 353 → 355，+2）：
+#     新增 `optional-working-directory-context` 与 `tool-registry-native` 的 allow 配置
+#     （均在 agent preset 内）—— 上游小改动，本项目零引用
+#   · `hmr` 条目逐字节相同；`nodeLinker: hoisted` 未变；`--patch` 语义未变（实测生效）；
+#     CLI 透传计数 2；`--dump-config` 可用；settings 行仍在（渲染第 68 行）
+#   · `RETIRED_BUNDLES` 两版完全相同（4 项，本项目零引用）
+#   · 认证插件注入段与历次基线**八方逐字节一致**（8 行 / 163 字节）
+#   · **GUI 认证行为与 rc.2 一致**：装了认证插件时裸访问 `/` 返回 200（插件自带登录页），
+#     无凭据 `/api` 返回 401；带 token 访问 `/` 返回 303 并下发 cookie，之后 cookie 访问
+#     为 200；无插件时裸 `/` 为 dsh 自身的 401。详见
+#     docs/analysis/2026-12-17-dsh-0.3.0-rc.3-适配分析.md
 #   ⚠ 注意 DSH_PUBLIC_URL_MIN_VERSION 是**能力起点**、与本 ARG 语义不同，**不跟着升**
 #     （见 scripts/librescue.sh 的说明）。
-ARG DSH_VERSION=0.3.0-rc.2
+ARG DSH_VERSION=0.3.0-rc.3
 # pnpm 同样钉死：latest 会在不同时间解析到不同版本（实测 2026-09-22 为 12.5.1，
 # 2026-12-17 为 12.29.0），与 DSH_VERSION 的漂移风险同理 —— 同一份 Dockerfile
 # 不该构建出不同的 pnpm。要升级改这一处，或构建时传 --build-arg PNPM_VERSION=<版本>。
 ARG PNPM_VERSION=12.29.0
 
 # 默认安装的认证插件（@xgone/dsh-remote）版本。
-# 【为什么要钉死】与 DSH_VERSION 同理：插件随上游发布漂移，同一份 Dockerfile
-#   会在不同时间构建出不同插件版本。更要紧的是，本插件承担**默认访问控制**（见
-#   README 的「默认账号」一节），它的行为变更直接影响已部署实例的登录口径。
-# 【为什么是 0.4.5】DSH 0.3.0 的 webserver upgrade handler 新增第 4 个参数
-#   `admission.peer`；0.3.5 的 wrapUpgrade 只接收/转发前 3 个参数，导致
-#   `/api/remote.mux` 建连后立即被 `1001 peer left` 关闭，Web UI 一直卡在
-#   加载/重连。0.4.5 转发 peer，并适配 0.3.0 的 fallback seat / resource 路由。
-#   它同时提供 DSH 0.3 的「受信任主机」设置；现有 --trusted-host 启动参数仍有效。
-# 要升级改这一处，或构建时传 --build-arg REMOTE_PLUGIN_VERSION=<版本>。
-# 置空（--build-arg REMOTE_PLUGIN_VERSION=）可构建「不带该插件」的镜像：
-#   entrypoint 检测不到镜像内的插件缓存时会跳过默认安装，回到内网直连模式。
-ARG REMOTE_PLUGIN_VERSION=0.4.5
+# 【默认 latest —— 每次打包都查询 npm 最新版本并预装】
+#   · ARG 默认 `latest`：构建时用 `npm view <包名> dist-tags.latest` 解析出具体版本再预装
+#     （构建日志会打印 `[seed] resolved latest <包名> -> <版本>`）。
+#   · 这样每次打包（CI tag / main 构建或手动 docker build）都会装上当时的最新版，
+#     不必手工改这一处；CI 在 build 前也会查询一次并作为 build-arg 传入（见
+#     .github/workflows/docker-image.yml），值变化时会让 buildkit 缓存失效。
+#   · 要钉死某个版本：传 --build-arg REMOTE_PLUGIN_VERSION=<版本>（不会走 latest 解析）。
+#   · 置空（--build-arg REMOTE_PLUGIN_VERSION=）可构建「不带该插件」的镜像：
+#     entrypoint 检测不到镜像内的插件缓存时会跳过默认安装，回到内网直连模式。
+#   ⚠ 本插件承担默认访问控制（见 README 的「默认账号」一节），历史教训：DSH 0.3.0 的
+#     webserver upgrade handler 新增第 4 个参数 `admission.peer`，旧的 0.3.5 插件因
+#     未转发 peer 导致 Web UI 卡在 loading（0.4.5 修复）。升级插件前建议先跑门禁 + 真机自检。
+ARG REMOTE_PLUGIN_VERSION=latest
 # 插件包名。单独抽成 ARG 便于换用 fork / 私有镜像源；entrypoint 侧靠
 # /opt/dsh-remote-seed 的存在与否判断「镜像要不要默认装」，而不是靠包名。
 ARG REMOTE_PLUGIN_NAME=@xgone/dsh-remote
@@ -342,6 +302,20 @@ RUN --mount=type=cache,target=/root/.npm \
         echo '[seed] REMOTE_PLUGIN_VERSION empty -> building WITHOUT the default auth plugin'; \
         mkdir -p /opt/dsh-remote-seed; \
         exit 0; \
+    fi; \
+    if [ "$REMOTE_PLUGIN_VERSION" = "latest" ]; then \
+        _resolved="$(NPM_CONFIG_CACHE=/root/.npm npm view "$REMOTE_PLUGIN_NAME" dist-tags.latest 2>/dev/null || true)"; \
+        case "$_resolved" in ''|*[!0-9A-Za-z.-]*) \
+            echo '[seed] npm view latest plugin version failed (attempt 1); retrying once' >&2; \
+            sleep 5; \
+            _resolved="$(NPM_CONFIG_CACHE=/root/.npm npm view "$REMOTE_PLUGIN_NAME" dist-tags.latest 2>/dev/null || true)"; \
+        esac; \
+        case "$_resolved" in ''|*[!0-9A-Za-z.-]*) \
+            echo "[seed] FATAL: cannot resolve latest version of $REMOTE_PLUGIN_NAME (got '$_resolved')" >&2; \
+            exit 1 ;; \
+        esac; \
+        echo "[seed] resolved latest $REMOTE_PLUGIN_NAME -> $_resolved"; \
+        REMOTE_PLUGIN_VERSION="$_resolved"; \
     fi; \
     staging=/opt/dsh-remote-seed; \
     tmp_profile=/tmp/remote-seed-profile; \

@@ -325,4 +325,19 @@ grep -q '"\$pnpm_bin" add ' "$DF" || fail t13-missing-abs-pnpm-invoke
 # 失败信息会退化成难以定位的 127，而不是明确的致命提示。
 grep -qF 'if [ ! -x "$pnpm_bin" ]; then' "$DF" || fail t13-missing-pnpm-exec-check
 
+# ---- T14 每次打包查询预装插件最新版本并预装（默认 latest）----
+# 用户要求：每次打包时查询预装插件（@xgone/dsh-remote）的版本，预装最新版本。
+# 断言三层接线都在，且仍保留"置空 = 不带插件"的旧语义：
+#  ① Dockerfile 默认 ARG 是 latest（不再是写死版本号）
+#  ② Dockerfile 构建时有 npm view dist-tags.latest 的解析逻辑，且失败不静默回落
+#  ③ workflow 在 build 前查询一次并作为 build-arg 传入（同时能让 buildkit 缓存失效）
+grep -q '^ARG REMOTE_PLUGIN_VERSION=latest$' "$DF" || fail t14-dockerfile-plugin-not-latest-default
+grep -qF 'dist-tags.latest' "$DF" || fail t14-dockerfile-missing-latest-resolution
+grep -qF 'if [ -z "$REMOTE_PLUGIN_VERSION" ]; then' "$DF" || fail t14-dockerfile-lost-empty-skip
+WF="$ROOT/.github/workflows/docker-image.yml"
+grep -qF 'REMOTE_PLUGIN_VERSION=${{ steps.plugin_meta.outputs.plugin_version }}' "$WF" \
+  || fail t14-workflow-missing-plugin-build-arg
+grep -qF 'dist-tags.latest' "$WF" || fail t14-workflow-missing-latest-query
+grep -qF 'id: plugin_meta' "$WF" || fail t14-workflow-missing-plugin-step-id
+
 echo ALL-PASS

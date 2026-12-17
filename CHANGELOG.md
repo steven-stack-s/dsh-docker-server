@@ -6,6 +6,55 @@
 
 ## [Unreleased]
 
+## [v0.6.13-dsh-0.3.0-rc.3] - 2026-12-17
+
+### Changed
+- **DSH 升级到 `0.3.0-rc.3`**（`Dockerfile` 的 `ARG DSH_VERSION`），从 `0.3.0-rc.2` 同线前进
+  （`0.3.0` 线：alpha.1 → rc.1 → rc.2 → rc.3；rc.3 当前为 `latest`/`next`）。
+  - ✅ **`--public-url` 仍在**：chunk 名与历次**完全相同**（`public-url-D_dMK-yI.js`），
+    `parsePublicUrl` 仍在 `dsh-web-app` 的 `startup.js`/`index.js`；真实启动实测打印带 token 的地址。
+  - **无会话/设置数据换代**：`SESSION_FORMAT_VERSION` 两版**均为 4**、迁移包集合完全相同
+    → **本次升级不需要备份会话**。
+  - **包级 389 → 389**（无新增、无移除包）。
+  - **渲染配置差异 10 行**（1419 → 1429 行；条目 353 → 355，新增 2 个）：新增
+    `optional-working-directory-context`（`dsh-working-directory-context`，`required: false`）
+    与 `tool-registry-native` 的 `allow` 配置（`web_search` / `web_fetch`），两者均在 agent preset 内；
+    本项目对它们的引用数均为 0。
+  - `hmr` 条目**逐字节相同**；`nodeLinker: hoisted` 未变；`--patch` 语义未变（实测生效）；
+    CLI 透传计数 2；`--dump-config` 可用；`settings` 行仍在（渲染第 68 行）。
+  - `RETIRED_BUNDLES` 两版完全相同（4 项，本项目零引用）。
+  - **GUI 认证行为**（认证插件 0.4.5）：浏览器裸访问 `/` 返回 `200`（插件自带登录页），
+    无凭据 `/api` 返回 `401`；带 token 访问 `/` 返回 `303` 并下发 cookie，之后 cookie 访问 `/`
+    为 `200`、cookie 访问 `/api` 为 `403`；无插件（`DSH_SETUP_REMOTE=off`）时才回 dsh 自身的 `401`。
+    本次实测与 `rc.2` 一致。
+  - 认证插件注入链路端到端实测：插件段与历次基线（alpha.4 / rc.2 / alpha.2 / rc.1 / rc.3 / rc.5 /
+    0.3.0-rc.2）**逐字节一致**（8 行 / 163 字节）。
+- **每次打包查询预装认证插件的最新版本并预装**
+  - `Dockerfile` 的 `ARG REMOTE_PLUGIN_VERSION` 默认从固定版本改为 `latest`：构建时执行
+    `npm view @xgone/dsh-remote dist-tags.latest` 解析具体版本后再预装（构建日志打印
+    `[seed] resolved latest @xgone/dsh-remote -> <版本>`）。解析失败会重试一次，仍失败则**让构建失败**
+    （不静默回落旧版本）。
+  - `.github/workflows/docker-image.yml` 在 `Build and push` 前新增步骤 `Resolve latest preinstalled
+    plugin version`：每次打包都查询一次 `@xgone/dsh-remote` 的 `dist-tags.latest`，
+    作为 build-arg `REMOTE_PLUGIN_VERSION` 传入，并写入 image label
+    `org.opencontainers.image.dsh-remote-version`。该值变化会让 buildkit 缓存失效，确保新插件
+    真正进入 seed（而不是命中旧缓存）。
+  - 仍可钉死版本：`--build-arg REMOTE_PLUGIN_VERSION=<版本>`（不走 latest 解析）；
+    **置空**（`--build-arg REMOTE_PLUGIN_VERSION=`）仍构建不带该插件的镜像。
+
+### Verified
+- 真机（Docker 29.1.3）构建并全硬化启动：只读根 FS + `--cap-drop ALL`
+  （仅补 CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID）+ `no-new-privileges` + 三卷挂载
+  → 容器 `Up (healthy)`，启动日志**零 warning / 零 error**，首启一次到位，
+  seed→卷升级链路正确，镜像内 seed 自证 `0.3.0-rc.3`，认证插件 seed 为 `npm` 最新版（0.4.5）。
+- 全量门禁 `scripts/t/test-*.sh` 在真机 node 容器内 **39/39 PASS、0 FAIL**；
+  e2e 容器自检（`e2e-container-selftest.sh`）**PASS**。
+- 真机构建实测：`docker build` 走了 `REMOTE_PLUGIN_VERSION=latest` 的解析路径，日志打印
+  `[seed] resolved latest @xgone/dsh-remote -> 0.4.5`；镜像内 seed 为 `0.3.0-rc.3`，插件 seed 为
+  `0.4.5`（即当前 npm `latest`），卷内首启安装的插件也是 `0.4.5`。
+- CI 新增的解析步骤在本地用同样的命令模拟通过（读 `ARG REMOTE_PLUGIN_NAME` →
+  `npm view … dist-tags.latest` → `0.4.5`），**未在 GitHub Actions 上真实跑过**。
+
 ## [v0.6.12-dsh-0.3.0-rc.2] - 2026-12-17
 
 ### Fixed
