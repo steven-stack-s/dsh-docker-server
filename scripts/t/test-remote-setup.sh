@@ -23,7 +23,8 @@
 #   T7  短密码（<6）：被拒绝并退回随机生成（否则插件 apply 时会 throw，让整棵 profile 起不来）
 #   T8  DSH_SETUP_REMOTE=off：一个字节都不动
 #   T9  seed 缺失（不带插件的镜像）：跳过且不报错、不创建 patch
-#   T10 profile 里已有插件时不覆盖（用户手工升级过的版本被保留）
+#   T10 profile 里已有更高版本插件时不降级（用户手工升级过的版本被保留）
+#   T10b profile 里已有旧版本插件、seed 更新时离线升级（只升不降）
 #   T11 source 本文件不得有顶层副作用（否则 entrypoint 一 source 就跑一遍主流程）
 #   T12 Dockerfile 必须提供 seed 构建参数与 /opt/dsh-remote-seed，entrypoint 必须接线
 # ============================================================================
@@ -40,7 +41,8 @@ SCRIPT="$ROOT/scripts/remote-setup.sh"
 fail() { echo "FAIL-$1${2:+: $2}"; exit 1; }
 
 # 在沙箱里跑一次 remote_setup，回传 stdout+stderr。
-# $1 = DSH_HOME；其余通过环境变量由调用方预设（用 env 传，避免污染本进程）
+# $1 = DSH_HOME；其余通过环境变量由调用方预设（用 env 传，避免污染本进程）。
+# 必须同时 source vercmp.sh：真实 entrypoint 在 source remote-setup 之前已经 source 了它。
 run_setup() {
   _rs_home="$1"
   DSH_HOME="$_rs_home" \
@@ -50,7 +52,7 @@ run_setup() {
   DSH_ADMIN_PASSWORD="${ADMIN_PW:-}" \
   DSH_DEFAULT_ADMIN_USER="${ADMIN_USER:-admin}" \
   TMPDIR="$T" \
-    sh -c '. "$1"; remote_setup' sh "$SCRIPT" 2>&1
+    sh -c '. "$2"; . "$1"; remote_setup' sh "$SCRIPT" "$ROOT/scripts/vercmp.sh" 2>&1
 }
 
 # 构造一个"最小可用 profile 目录"，模拟 entrypoint ⑤ 预置的 manifest
@@ -71,18 +73,18 @@ mkprofile() {
 PPF
 }
 
-# 构造假 seed：只需具备 remote_setup 会检查的三个路径
+# 构造假 seed：只需具备 remote_setup 会检查的三个路径。$2 = 插件版本（默认 0.4.5）。
 mkseed() {
-  _ms_dir="$1"
+  _ms_dir="$1"; _ms_ver="${2:-0.4.5}"
   mkdir -p "$_ms_dir/node_modules/@xgone/dsh-remote/lib" "$_ms_dir/node_modules/@deepseek-ai/dsh-base"
-  printf '{"name":"@xgone/dsh-remote","version":"0.3.5","dsh":{"bundle":{"patch":"./cordis.patch.yml"}}}\n' \
+  printf '{"name":"@xgone/dsh-remote","version":"%s","dsh":{"bundle":{"patch":"./cordis.patch.yml"}}}\n' "$_ms_ver" \
     > "$_ms_dir/node_modules/@xgone/dsh-remote/package.json"
   printf -- '- insert: []\n' > "$_ms_dir/node_modules/@xgone/dsh-remote/cordis.patch.yml"
   printf '{"name":"@deepseek-ai/dsh-base","version":"0.2.0-rc.2"}\n' \
     > "$_ms_dir/node_modules/@deepseek-ai/dsh-base/package.json"
   printf 'lockfileVersion: 9.0\n' > "$_ms_dir/pnpm-lock.yaml"
   printf 'packages:\n  - .\n' > "$_ms_dir/pnpm-workspace.yaml"
-  printf '{"name":"dsh-remote-seed","private":true,"dependencies":{"@xgone/dsh-remote":"0.3.5"}}\n' \
+  printf '{"name":"dsh-remote-seed","private":true,"dependencies":{"@xgone/dsh-remote":"%s"}}\n' "$_ms_ver" \
     > "$_ms_dir/package.json"
 }
 
@@ -252,7 +254,7 @@ unset SEED_DIR
 printf '%s' "$out9" | grep -q 'no plugin seed in image' || fail t9-no-skip-log "$out9"
 [ ! -e "$H9/profiles/web/cordis.patch.yml" ] || fail t9-patch-written-without-seed
 
-# ---- T10 profile 已有插件：不覆盖（保留用户在容器内升级过的版本）----
+# ---- T10 profile 已有更高版本：不降级（保留用户在容器内升级过的版本）----
 H10="$T/h10"; mkprofile "$H10"
 mkdir -p "$H10/profiles/web/node_modules/@xgone/dsh-remote"
 printf '{"name":"@xgone/dsh-remote","version":"9.9.9-user-upgraded"}\n' \
@@ -261,6 +263,21 @@ out10=$(run_setup "$H10")
 printf '%s' "$out10" | grep -q 'already present in profile' || fail t10-no-present-log "$out10"
 grep -q '9.9.9-user-upgraded' "$H10/profiles/web/node_modules/@xgone/dsh-remote/package.json" \
   || fail t10-user-version-overwritten
+
+# ---- T10b profile 已有旧版本、seed 更新：离线升级（只升不降）----
+H10B="$T/h10b"; mkprofile "$H10B"
+mkdir -p "$H10B/profiles/web/node_modules/@xgone/dsh-remote"
+printf '{"name":"@xgone/dsh-remote","version":"0.3.5"}\n' \
+  > "$H10B/profiles/web/node_modules/@xgone/dsh-remote/package.json"
+printf 'old\n' > "$H10B/profiles/web/node_modules/@xgone/dsh-remote/stale-from-old-version.txt"
+SEED_NEW="$T/seed-0.4.5"; mkseed "$SEED_NEW" 0.4.5
+_prev_seed10b="${SEED_DIR:-}"
+SEED_DIR="$SEED_NEW"; out10b=$(run_setup "$H10B"); SEED_DIR="$_prev_seed10b"
+printf '%s' "$out10b" | grep -q 'upgraded default auth plugin' || fail t10b-no-upgrade-log "$out10b"
+grep -q '"version":"0.4.5"' "$H10B/profiles/web/node_modules/@xgone/dsh-remote/package.json" \
+  || fail t10b-not-upgraded
+[ ! -e "$H10B/profiles/web/node_modules/@xgone/dsh-remote/stale-from-old-version.txt" ] \
+  || fail t10b-stale-file-left
 
 # ---- T11 source 不得有顶层副作用 ----
 # 在干净沙箱里 source，且故意不提供 DSH_HOME/seed：若 source 时跑了主流程，会创建文件或打日志。

@@ -173,12 +173,14 @@ docker logs dsh 2>&1 | grep -A9 'first-boot admin credentials'
    a browser. After the first login, change the password and enable MFA; once changed, that section
    becomes inert (the account exists, so `bootstrap` is no longer read).
 4. **Works offline**: the plugin copy ships inside the image (`DSH_REMOTE_SEED`) and is copied into
-   the profile on first boot, with no network access — the same seed mechanism as dsh itself, so
-   NAS/intranet deployments get authentication out of the box.
-5. **The image never downgrades it**: if the profile already carries the plugin, the entrypoint
-   **leaves it alone** — a version you upgraded with
-   `dsh plugin add @xgone/dsh-remote@<newer>` is preserved (upgrades go through `dsh plugin`; the
-   image seed only handles the "from nothing" case).
+   the profile on first boot, with no network access; when the image seed is newer than the
+   installed version, the next boot upgrades it offline. This is the same seed mechanism as dsh
+   itself, so NAS/intranet deployments get authentication out of the box and rebuilding the image
+   also repairs plugin compatibility issues.
+5. **Only upgrades, never downgrades**: if the profile already carries a **higher** version, the
+   entrypoint leaves it alone — a version you upgraded with
+   `dsh plugin add @xgone/dsh-remote@<newer>` is preserved; a version lower than the seed is
+   replaced offline.
 
 ---
 

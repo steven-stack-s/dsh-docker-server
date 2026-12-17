@@ -68,15 +68,19 @@ docker restart dsh
 npm dist-tags are **manually assigned** aliases maintained by the publisher — they do **not** advance
 automatically, and the three tags can point at three different versions:
 
-| tag | Points at (checked 2026-12-16) | Meaning |
+| tag | Points at (checked 2026-12-17) | Meaning |
 |---|---|---|
-| `latest` | `0.3.0-rc.2` | Stable recommendation (**exactly the version this image pins**) |
-| `next` | `0.3.0-rc.2` | Candidate (the rc line, same version as latest) |
+| `latest` | `0.3.0-rc.3` | Stable recommendation (**has moved on; this image still pins `0.3.0-rc.2`**) |
+| `next` | `0.3.0-rc.3` | Candidate (the rc line, same version as latest) |
 | `alpha` | `0.3.0-alpha.1` | Preview |
+| `pinned` | `0.3.0-rc.2` | **Version this image currently pins** (not a dist-tag; listed to state the pin) |
 
-> ✅ **`0.3.0-rc.2` has graduated to `latest`** — what this image pins is upstream's own stable
-> recommendation. Still install with the full version (`@0.3.0-rc.2`): `latest` is a drifting alias.
-> Verify with `docker exec dsh dsh --version`.
+> ℹ️ **`latest`/`next` have moved from `0.3.0-rc.2` to `0.3.0-rc.3`.** This image still pins
+> `0.3.0-rc.2`: this round only fixes the auth-plugin seed (`@xgone/dsh-remote@0.4.5`) and its
+> DSH 0.3.0 WebSocket compatibility issue, without a DSH upgrade; moving to rc.3 needs its own
+> adaptation round. `0.3.0-rc.2` was `latest`/`next` at the previous release and was upstream's
+> stable recommendation then. Still install with the full version (`@0.3.0-rc.2`): `latest` is a
+> drifting alias. Verify with `docker exec dsh dsh --version`.
 >
 > ⚠️ **This is a cross-numeric-line upgrade (0.2.2 → 0.3.0).** Upstream's `0.2.3` line shipped
 > **only alphas and never an rc** (`0.2.3-alpha.1..4`), then jumped to `0.3.0`

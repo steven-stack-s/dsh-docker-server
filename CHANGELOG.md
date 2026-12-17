@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [v0.6.12-dsh-0.3.0-rc.2] - 2026-12-17
+
+### Fixed
+- **修复升级到 DSH `0.3.0-rc.2` 后 Web UI 一直卡在 loading / 反复重连的问题**：
+  - 根因：DSH `0.3.0` 的 webserver upgrade handler 新增第 4 个参数 `admission.peer`，
+    而镜像原先内置的 `@xgone/dsh-remote@0.3.5` 的 `wrapUpgrade` 只接收/转发前 3 个参数，
+    导致 `/api/remote.mux` 的 WebSocket 建连后立即被服务端以 `1001 peer left` 关闭，
+    前端无法建立实时连接，页面停留在加载/重连状态；lifeboat 因不加载该插件而正常。
+  - 将镜像内置认证插件 seed 升级到 `@xgone/dsh-remote@0.4.5`（`Dockerfile` 的
+    `ARG REMOTE_PLUGIN_VERSION`）。0.4.5 会转发 `peer`，并适配 DSH 0.3 的 fallback seat /
+    resource 路由。
+  - `scripts/remote-setup.sh` 改为**只升不降**：profile 内没有插件时安装；已有更低版本时在
+    下次启动用镜像 seed 离线升级；已有更高版本（用户手工 `dsh plugin add` 升过）时保留。
+    因此已有数据卷重建到本镜像后会自动修复，无需手工重装插件。
+  - 同步更新中英文认证、升级、排障与环境变量文档。
+
+### Changed
+- **pnpm 升级到 `12.29.0`**（`Dockerfile` 的 `ARG PNPM_VERSION`）。
+
 ## [v0.6.11-dsh-0.3.0-rc.2] - 2026-12-16
 
 ### Changed

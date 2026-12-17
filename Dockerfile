@@ -166,10 +166,13 @@ FROM base AS runtime
 # 构建时锁定的 dsh / pnpm 版本。用 build-arg 覆盖即可换版本：--build-arg DSH_VERSION=1.2.3
 #
 # 【为什么不用 latest】npm 的 dist-tag 是发布者手动指定的别名，**不会自动前进**。
-# 当前三个 tag 的实测指向（2026-12-16 核对 npm dist-tags）：
-#   latest -> 0.3.0-rc.2    （稳定推荐版 —— **正是本镜像锁定的版本**）
-#   next   -> 0.3.0-rc.2    （rc 线，与 latest 同一版本）
+# 当前三个 tag 的实测指向（2026-12-17 核对 npm dist-tags）：
+#   latest -> 0.3.0-rc.3
+#   next   -> 0.3.0-rc.3
 #   alpha  -> 0.3.0-alpha.1 （预览线；0.2.3 那条线只有 alpha、没有 rc）
+# 本镜像本轮仍锁定 0.3.0-rc.2：本次只修复认证插件 seed 与 DSH 0.3.0 的 WebSocket
+# 兼容问题（见下方 REMOTE_PLUGIN_VERSION），不夹带 DSH 本体升级；升级 DSH 需另做
+# 一轮逐契约适配与真机核对。
 # 注：0.2.3 数字段**只有 alpha**（0.2.3-alpha.1..4），从未发布 rc；上游直接跳到 0.3.0
 #     并出了 rc.1 / rc.2。所以本次是**跨数字段**升级（0.2.2 → 0.3.0），不是同线小步。
 # 用 latest 会带来两个真问题：
@@ -185,7 +188,8 @@ FROM base AS runtime
 #     0.2.3-alpha.1..4（**从未发布 rc**） → 0.3.0-alpha.1 → 0.3.0-rc.1 → 0.3.0-rc.2
 #   所以本轮不是同线小步，而是**跨数字段**的大升级：0.2.3 那条 alpha 线整个被跳过，
 #   0.3.0 的 alpha.1 / rc.1 也一并包含进来（核对范围 = rc.5 → 0.3.0-rc.2 全量）。
-#   · ✅ **0.3.0-rc.2 是 `latest`（也是 `next`）** —— 锁到的是上游的稳定推荐版。
+#   · ✅ **0.3.0-rc.2 是上一轮发布时的 `latest`（也是 `next`，现已推进到 rc.3）** ——
+#     本轮不跟随；锁定的仍是经过上轮完整核对与真机验证的 rc.2。
 #   · **--public-url 仍在**：chunk 名与历次**完全相同**（public-url-D_dMK-yI.js），
 #     parsePublicUrl 仍在 dsh-web-app 的 startup.js / index.js；真实启动实测打印带 token 的
 #     地址。跟随新版**不会失去**本项目长期依赖的那项能力。
@@ -235,19 +239,24 @@ FROM base AS runtime
 #   ⚠ 注意 DSH_PUBLIC_URL_MIN_VERSION 是**能力起点**、与本 ARG 语义不同，**不跟着升**
 #     （见 scripts/librescue.sh 的说明）。
 ARG DSH_VERSION=0.3.0-rc.2
-# pnpm 同样钉死：latest 会在不同时间解析到不同版本（实测 2026-09-22 为 12.5.1），
-# 与 DSH_VERSION 的漂移风险同理 —— 同一份 Dockerfile 不该构建出不同的 pnpm。
-# 要升级改这一处，或构建时传 --build-arg PNPM_VERSION=<版本>。
-ARG PNPM_VERSION=12.5.1
+# pnpm 同样钉死：latest 会在不同时间解析到不同版本（实测 2026-09-22 为 12.5.1，
+# 2026-12-17 为 12.29.0），与 DSH_VERSION 的漂移风险同理 —— 同一份 Dockerfile
+# 不该构建出不同的 pnpm。要升级改这一处，或构建时传 --build-arg PNPM_VERSION=<版本>。
+ARG PNPM_VERSION=12.29.0
 
 # 默认安装的认证插件（@xgone/dsh-remote）版本。
 # 【为什么要钉死】与 DSH_VERSION 同理：插件随上游发布漂移，同一份 Dockerfile
 #   会在不同时间构建出不同插件版本。更要紧的是，本插件承担**默认访问控制**（见
 #   README 的「默认账号」一节），它的行为变更直接影响已部署实例的登录口径。
+# 【为什么是 0.4.5】DSH 0.3.0 的 webserver upgrade handler 新增第 4 个参数
+#   `admission.peer`；0.3.5 的 wrapUpgrade 只接收/转发前 3 个参数，导致
+#   `/api/remote.mux` 建连后立即被 `1001 peer left` 关闭，Web UI 一直卡在
+#   加载/重连。0.4.5 转发 peer，并适配 0.3.0 的 fallback seat / resource 路由。
+#   它同时提供 DSH 0.3 的「受信任主机」设置；现有 --trusted-host 启动参数仍有效。
 # 要升级改这一处，或构建时传 --build-arg REMOTE_PLUGIN_VERSION=<版本>。
 # 置空（--build-arg REMOTE_PLUGIN_VERSION=）可构建「不带该插件」的镜像：
 #   entrypoint 检测不到镜像内的插件缓存时会跳过默认安装，回到内网直连模式。
-ARG REMOTE_PLUGIN_VERSION=0.3.5
+ARG REMOTE_PLUGIN_VERSION=0.4.5
 # 插件包名。单独抽成 ARG 便于换用 fork / 私有镜像源；entrypoint 侧靠
 # /opt/dsh-remote-seed 的存在与否判断「镜像要不要默认装」，而不是靠包名。
 ARG REMOTE_PLUGIN_NAME=@xgone/dsh-remote

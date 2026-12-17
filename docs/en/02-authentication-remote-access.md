@@ -108,10 +108,11 @@ docker exec dsh dsh plugin --profile web add @xgone/dsh-remote@<version>
 docker restart dsh
 ```
 
-> 💡 The entrypoint copies the plugin from the image seed only when the profile does **not** already
-> have it. A version you upgraded by hand is preserved and never pushed back by the image — unlike
-> the "seed only upgrades" rule for dsh itself (plugin upgrades always go through `dsh plugin`).
-> Note that `dsh plugin add` needs network access (it forwards to pnpm).
+> 💡 The entrypoint now follows the same "seed only upgrades" rule as dsh itself: it copies the
+> plugin from the image seed when the profile does **not** have it, upgrades a **lower** installed
+> version offline on the next boot, and keeps a **higher** version you installed by hand (for
+> example with `dsh plugin add`) — it never downgrades. To upgrade immediately without rebuilding
+> the image, run the `dsh plugin add` command above (it needs network access and forwards to pnpm).
 
 ### Config bootstrap (headless setups)
 

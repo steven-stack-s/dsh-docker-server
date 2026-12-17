@@ -1,10 +1,11 @@
 #!/bin/sh
 # ============================================================================
-# remote-setup.sh — 默认认证插件（@xgone/dsh-remote）的首次启动整备
+# remote-setup.sh — 默认认证插件（@xgone/dsh-remote）的首启/升级整备
 #
 # 由 entrypoint 在「root 首启块」内调用（此时还未降权、三个挂载卷刚 chown 完）。
 # 目标：让一个**全新部署**开箱就有访问控制 —— 默认管理员 admin + 随机 16 位密码，
-#       密码只打印一次到首次启动日志（docker logs），之后不再出现。
+#       密码只打印一次到首次启动日志（docker logs），之后不再出现；已有数据卷在镜像
+#       seed 携带更高版本插件时，也会在下次启动离线升级（只升不降）。
 #
 # 【为什么放在 root 首启块】本脚本要写 /data/dsh/profiles/web 下的插件树与 manifest，
 #   而这些路径的属主在 ③ 步才对齐给运行用户。放在 chown 之后、降权之前执行，写入的文件
@@ -171,6 +172,82 @@ remote_register_bundle() {
   ' "$_rrb_manifest" "$_rrb_pkg" 2>&1
 }
 
+# 读取 package.json 的 version；文件缺失/JSON 损坏时输出空串（调用方据此保守跳过升级）。
+remote_package_version() {
+  node -e '
+    try {
+      const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+      if (typeof m.version === "string") process.stdout.write(m.version);
+    } catch {}
+  ' "$1" 2>/dev/null
+}
+
+# 校验 npm 包名，避免把环境变量里的不可信值拼进 rm -rf/mv 的 profile 路径。
+remote_valid_package_name() {
+  node -e '
+    process.exit(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(process.argv[1]) ? 0 : 1);
+  ' "$1" 2>/dev/null
+}
+
+# 从 seed 的 node_modules 逐项补齐 profile 缺失的包；已有包一律不覆盖。
+# 作用域目录按子包合并，避免整树替换抹掉用户装过的其它包。
+# $1 = seed 目录；$2 = profile 目录
+remote_copy_seed_missing() {
+  _rcsm_seed="$1"; _rcsm_pdir="$2"
+  mkdir -p "$_rcsm_pdir/node_modules" 2>/dev/null || true
+  for _rcsm_entry in "$_rcsm_seed"/node_modules/*; do
+    [ -e "$_rcsm_entry" ] || continue
+    _rcsm_base=${_rcsm_entry##*/}
+    case "$_rcsm_base" in
+      @*)
+        mkdir -p "$_rcsm_pdir/node_modules/$_rcsm_base" 2>/dev/null || true
+        for _rcsm_sub in "$_rcsm_entry"/*; do
+          [ -e "$_rcsm_sub" ] || continue
+          _rcsm_subname=${_rcsm_sub##*/}
+          [ -e "$_rcsm_pdir/node_modules/$_rcsm_base/$_rcsm_subname" ] && continue
+          cp -a "$_rcsm_sub" "$_rcsm_pdir/node_modules/$_rcsm_base/$_rcsm_subname" 2>/dev/null \
+            || elog_warn "  WARN failed to copy $_rcsm_base/$_rcsm_subname"
+        done
+        ;;
+      *)
+        [ -e "$_rcsm_pdir/node_modules/$_rcsm_base" ] && continue
+        cp -a "$_rcsm_entry" "$_rcsm_pdir/node_modules/$_rcsm_base" 2>/dev/null \
+          || elog_warn "  WARN failed to copy node_modules/$_rcsm_base"
+        ;;
+    esac
+  done
+}
+
+# 用 seed 中的插件包原子替换 profile 里的旧版本，再补齐新版本依赖。
+# 复制失败或替换失败都保留旧版本，避免把可用的认证层删成不可用。
+# $1 = seed 目录；$2 = profile 目录；$3 = 插件包名
+remote_upgrade_plugin_from_seed() {
+  _rups_seed="$1"; _rups_pdir="$2"; _rups_pkg="$3"
+  _rups_plugin="$_rups_pdir/node_modules/$_rups_pkg"
+  _rups_stage="$_rups_pdir/node_modules/.dsh-remote-new-$$"
+  _rups_backup="$_rups_pdir/node_modules/.dsh-remote-old-$$"
+  rm -rf "$_rups_stage" "$_rups_backup"
+  if ! cp -a "$_rups_seed/node_modules/$_rups_pkg" "$_rups_stage" 2>/dev/null; then
+    rm -rf "$_rups_stage"
+    elog_warn "  WARN failed to stage new plugin from seed; existing version kept"
+    return 1
+  fi
+  if ! mv "$_rups_plugin" "$_rups_backup" 2>/dev/null; then
+    rm -rf "$_rups_stage"
+    elog_warn "  WARN failed to move existing plugin aside; existing version kept"
+    return 1
+  fi
+  if ! mv "$_rups_stage" "$_rups_plugin" 2>/dev/null; then
+    mv "$_rups_backup" "$_rups_plugin" 2>/dev/null || true
+    rm -rf "$_rups_stage"
+    elog_warn "  WARN failed to activate new plugin; restored existing version"
+    return 1
+  fi
+  rm -rf "$_rups_backup"
+  remote_copy_seed_missing "$_rups_seed" "$_rups_pdir"
+  return 0
+}
+
 # 主流程。返回 0 恒成立（见文件头「退出码」）。
 remote_setup() {
   _rs_home="${DSH_HOME:-/data/dsh}"
@@ -188,6 +265,12 @@ remote_setup() {
     return 0
   fi
 
+  # 包名会参与 profile 路径拼接（含升级时的 rm -rf/mv），先做严格校验。
+  if ! remote_valid_package_name "$_rs_pkg"; then
+    elog_warn "[remote-setup] WARN invalid plugin package name '$_rs_pkg' -> skipping"
+    return 0
+  fi
+
   # 镜像里没带 seed（如 REMOTE_PLUGIN_VERSION 置空构建的镜像）-> 跳过，回到无认证直连模式
   if [ ! -d "$_rs_seed" ] || [ ! -f "$_rs_seed/node_modules/$_rs_pkg/package.json" ]; then
     elog '[remote-setup] no plugin seed in image -> skipping (deployment runs WITHOUT the auth plugin)'
@@ -197,35 +280,14 @@ remote_setup() {
 
   mkdir -p "$_rs_pdir" 2>/dev/null || true
 
-  # ---- ① 安装/更新插件本体（离线，从镜像 seed 复制）----
-  # 判据：profile 里没有插件本体就复制。已存在则**不覆盖** —— 用户可能用
-  # `dsh plugin add @xgone/dsh-remote@<更高版本>` 升过，镜像 seed 不该把它顶回旧版
-  # （与 dsh 本体「seed 只升不降」的既有约定相反是有意的：插件种子只负责"从无到有"，
-  #   升级一律交给 dsh plugin / pnpm，避免镜像版本与用户选择互相打架）。
-  if [ ! -f "$_rs_pdir/node_modules/$_rs_pkg/package.json" ]; then
+  # ---- ① 安装/升级插件本体（离线，从镜像 seed 复制）----
+  # 判据：没有插件就安装；已有插件只在 seed 版本**更高**时替换（只升不降）。
+  # 用户手工装过更高版本时保持原样，避免镜像 seed 反向降级。
+  _rs_plugin_dir="$_rs_pdir/node_modules/$_rs_pkg"
+  _rs_seed_plugin="$_rs_seed/node_modules/$_rs_pkg"
+  if [ ! -f "$_rs_plugin_dir/package.json" ]; then
     elog "[remote-setup] installing default auth plugin $_rs_pkg from image seed (offline)"
-    mkdir -p "$_rs_pdir/node_modules" 2>/dev/null || true
-    # 逐项复制而不是整树替换：profile 的 node_modules 里还躺着用户装过的其它插件，
-    # 整树 rm -rf + cp 会把它们一起抹掉。
-    for _rs_entry in "$_rs_seed"/node_modules/*; do
-      [ -e "$_rs_entry" ] || continue
-      _rs_base=${_rs_entry##*/}
-      if [ "$_rs_base" = "@deepseek-ai" ] || [ "$_rs_base" = "@xgone" ]; then
-        # 作用域目录：合并（保留其中用户已装的其它包）
-        mkdir -p "$_rs_pdir/node_modules/$_rs_base" 2>/dev/null || true
-        for _rs_sub in "$_rs_entry"/*; do
-          [ -e "$_rs_sub" ] || continue
-          _rs_subname=${_rs_sub##*/}
-          [ -e "$_rs_pdir/node_modules/$_rs_base/$_rs_subname" ] && continue
-          cp -a "$_rs_sub" "$_rs_pdir/node_modules/$_rs_base/$_rs_subname" 2>/dev/null \
-            || elog_warn "  WARN failed to copy $_rs_base/$_rs_subname"
-        done
-      else
-        [ -e "$_rs_pdir/node_modules/$_rs_base" ] && continue
-        cp -a "$_rs_entry" "$_rs_pdir/node_modules/$_rs_base" 2>/dev/null \
-          || elog_warn "  WARN failed to copy node_modules/$_rs_base"
-      fi
-    done
+    remote_copy_seed_missing "$_rs_seed" "$_rs_pdir"
     # pnpm 元数据：只补缺失的，绝不覆盖 profile 已有的 lockfile ——
     # profile 的 lockfile 记录着用户装过的**全部**插件，用 seed 的（只有我们一个包）覆盖它
     # 会让 dsh plugin 认为其它插件没被管理，进而触发重装/报错。
@@ -235,7 +297,24 @@ remote_setup() {
       fi
     done
   else
-    elog "[remote-setup] default auth plugin already present in profile (left as-is)"
+    _rs_installed_ver=$(remote_package_version "$_rs_plugin_dir/package.json")
+    _rs_seed_ver=$(remote_package_version "$_rs_seed_plugin/package.json")
+    if command -v ver_gt >/dev/null 2>&1 \
+      && [ -n "$_rs_installed_ver" ] && [ -n "$_rs_seed_ver" ] \
+      && ver_gt "$_rs_seed_ver" "$_rs_installed_ver"; then
+      elog "[remote-setup] upgrading default auth plugin $_rs_pkg from $_rs_installed_ver to $_rs_seed_ver (image seed, offline)"
+      if remote_upgrade_plugin_from_seed "$_rs_seed" "$_rs_pdir" "$_rs_pkg"; then
+        elog "[remote-setup] upgraded default auth plugin $_rs_pkg to $_rs_seed_ver"
+        rescue_log "remote-setup: upgraded $_rs_pkg $_rs_installed_ver -> $_rs_seed_ver from image seed"
+      else
+        elog_warn "[remote-setup] WARN failed to upgrade $_rs_pkg; keeping existing version"
+      fi
+    else
+      if ! command -v ver_gt >/dev/null 2>&1; then
+        elog_warn "[remote-setup] WARN vercmp.sh missing; plugin seed version comparison disabled"
+      fi
+      elog "[remote-setup] default auth plugin already present in profile (left as-is)"
+    fi
   fi
 
   # ---- ② 登记 bundle（幂等）----
@@ -383,4 +462,3 @@ _rs_write_remote_row() {
 # 本文件只定义函数，**无顶层副作用**（与 librescue.sh / vercmp.sh 同款约定）：
 # entrypoint 与单测都靠 `. remote-setup.sh` source 它，source 时跑主流程会污染调用方。
 # 需要直接执行（手工排查）时显式调用：sh scripts/remote-setup.sh
-
