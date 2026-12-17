@@ -52,8 +52,9 @@
 - 真机构建实测：`docker build` 走了 `REMOTE_PLUGIN_VERSION=latest` 的解析路径，日志打印
   `[seed] resolved latest @xgone/dsh-remote -> 0.4.5`；镜像内 seed 为 `0.3.0-rc.3`，插件 seed 为
   `0.4.5`（即当前 npm `latest`），卷内首启安装的插件也是 `0.4.5`。
-- CI 新增的解析步骤在本地用同样的命令模拟通过（读 `ARG REMOTE_PLUGIN_NAME` →
-  `npm view … dist-tags.latest` → `0.4.5`），**未在 GitHub Actions 上真实跑过**。
+- CI 新增的解析步骤已在 GitHub Actions 上真实跑通：推送 main 后，`build-and-push` 中
+  `Resolve latest preinstalled plugin version` 步骤 **success**；tag 发布流水线也全绿，
+  发布镜像的 label `org.opencontainers.image.dsh-remote-version` 为 `0.4.5`。
 
 ## [v0.6.12-dsh-0.3.0-rc.2] - 2026-12-17
 
