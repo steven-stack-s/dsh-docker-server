@@ -38,6 +38,7 @@
 #   DSH_REMOTE_SEED            插件 seed 目录（默认 /opt/dsh-remote-seed）
 #   DSH_HOME                    数据根目录（默认 /data/dsh）
 #   RESCUE_PROFILE              目标 profile（默认 web）
+#   DSH_RUNTIME_VERSION         当前 dsh 运行时版本（默认读 /opt/dsh 的 package.json；测试可覆盖）
 #
 # 【退出码】恒返回 0 —— 本步骤的任何失败都不该阻断容器启动（插件装不上只是没有认证层，
 #   而 PID1 起不来是彻底不可用；与 rescue 子系统「救命路径绝不因辅助功能失败而中断」同款约定）。
@@ -182,6 +183,60 @@ remote_package_version() {
   ' "$1" 2>/dev/null
 }
 
+# 当前运行的 dsh 版本（DSH 0.4.0 起用于插件兼容性豁免）。
+# 优先 env 覆盖（单测注入）；否则读 /opt/dsh 的 package.json（与 entrypoint 读 --public-url
+# 版本、seed 升版判定同一路径）。读不到输出空串 → 调用方保守跳过豁免写入。
+remote_dsh_runtime_version() {
+  if [ -n "${DSH_RUNTIME_VERSION:-}" ]; then
+    printf '%s' "$DSH_RUNTIME_VERSION"
+    return 0
+  fi
+  remote_package_version "/opt/dsh/lib/node_modules/@deepseek-ai/dsh/package.json"
+}
+
+# 在 profile 的 compatibility.json 里写入 exact-version 兼容性豁免（只追加本插件条目）。
+# 【为什么需要】DSH 0.4.0 的 app-boot 新增了 plugin-compatibility 门控：读取 bundle 的
+#   engines.dsh（否则检查 @deepseek-ai/dsh* peerDependencies），与当前运行时版本比对；
+#   不满足就把**整个 bundle 跳过**（日志 "skipping profile bundle ... is incompatible"）。
+#   本项目预装的 @xgone/dsh-remote 的 peer 范围尚未覆盖 0.4.x，若没有豁免，0.4.0 上
+#   整个认证插件会被静默跳过（默认管理员/登录页/2FA 全部消失，退回 dsh 自带 token 401）。
+#   DSH 官方给的处理机制就是 profile/compatibility.json 的 exact-version 豁免
+#   （等价于 `dsh plugin allow-version <pkg>@<ver> --dsh-version <dshVer> --accept-risk`）。
+#   我们只在**当前插件版本 + 当前 dsh 版本**这一精确对上写入（与 DSH 的语义一致），
+#   并保留文件里其它/用户自己的条目；文件损坏则保守不写并告警。
+# 【已验证】0.4.0-rc.1 下插件实际用到的 dsh-home-paths 导出与 websocket upgrade 契约未变，
+#   带豁免渲染/启动/HTTP 认证链路实测正常。
+# $1 = profile 目录；$2 = 插件包名；$3 = 已装插件版本；$4 = dsh 运行时版本
+remote_grant_version_exemption() {
+  _rgve_dir="$1"; _rgve_pkg="$2"; _rgve_ver="$3"; _rgve_dsh="$4"
+  [ -n "$_rgve_dir" ] && [ -n "$_rgve_pkg" ] && [ -n "$_rgve_ver" ] && [ -n "$_rgve_dsh" ] || return 0
+  node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const [dir, pkg, ver, dsh] = process.argv.slice(1);
+    const file = path.join(dir, "compatibility.json");
+    let data = {};
+    try {
+      const text = fs.readFileSync(file, "utf8");
+      const parsed = JSON.parse(text);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        console.log("invalid-file");
+        process.exit(0);
+      }
+      data = parsed;
+    } catch (e) {
+      if (e.code !== "ENOENT") { console.log("invalid-file"); process.exit(0); }
+    }
+    const key = pkg + "@" + ver;
+    const prev = Array.isArray(data[key]) ? data[key] : [];
+    if (prev.includes(dsh)) { console.log("already"); process.exit(0); }
+    data[key] = [...prev, dsh];
+    fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+    try { fs.chmodSync(file, 0o600); } catch {}
+    console.log("added");
+  ' "$_rgve_dir" "$_rgve_pkg" "$_rgve_ver" "$_rgve_dsh" 2>&1
+}
+
 # 校验 npm 包名，避免把环境变量里的不可信值拼进 rm -rf/mv 的 profile 路径。
 remote_valid_package_name() {
   node -e '
@@ -315,6 +370,22 @@ remote_setup() {
       fi
       elog "[remote-setup] default auth plugin already present in profile (left as-is)"
     fi
+  fi
+
+  # ---- ①b 写入 exact-version 插件兼容性豁免（DSH 0.4.0+）----
+  # 插件已装好（或用户已有更高版本）后，按「已装插件精确版本 × 当前 dsh 精确版本」写豁免。
+  # 这样 DSH 0.4.0 的兼容性门控就不会把认证插件整个跳掉。见 remote_grant_version_exemption。
+  _rs_plugin_ver=$(remote_package_version "$_rs_plugin_dir/package.json")
+  _rs_dsh_ver=$(remote_dsh_runtime_version)
+  if [ -n "$_rs_plugin_ver" ] && [ -n "$_rs_dsh_ver" ]; then
+    _rs_exempt=$(remote_grant_version_exemption "$_rs_pdir" "$_rs_pkg" "$_rs_plugin_ver" "$_rs_dsh_ver" 2>&1) || true
+    case "$_rs_exempt" in
+      *added*) elog "[remote-setup] granted exact-version compatibility exemption $_rs_pkg@$_rs_plugin_ver for dsh $_rs_dsh_ver (profile compatibility.json)" ;;
+      *already*) elog "[remote-setup] exact-version compatibility exemption already present for $_rs_pkg@$_rs_plugin_ver / dsh $_rs_dsh_ver" ;;
+      *) elog_warn "[remote-setup] WARN could not record compatibility exemption for $_rs_pkg@$_rs_plugin_ver: $_rs_exempt" ;;
+    esac
+  else
+    elog_warn "[remote-setup] WARN could not determine plugin/dsh version for compatibility exemption (plugin='${_rs_plugin_ver:-?}' dsh='${_rs_dsh_ver:-?}')"
   fi
 
   # ---- ② 登记 bundle（幂等）----

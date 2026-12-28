@@ -166,10 +166,10 @@ FROM base AS runtime
 # 构建时锁定的 dsh / pnpm 版本。用 build-arg 覆盖即可换版本：--build-arg DSH_VERSION=1.2.3
 #
 # 【为什么不用 latest】npm 的 dist-tag 是发布者手动指定的别名，**不会自动前进**。
-# 当前三个 tag 的实测指向（2026-12-17 核对 npm dist-tags）：
-#   latest -> 0.3.0-rc.3
-#   next   -> 0.3.0-rc.3
-#   alpha  -> 0.3.0-alpha.1
+# 当前 dist-tag 的实测指向（2026-12-28 核对 npm dist-tags）：
+#   latest -> 0.4.0-rc.1
+#   next   -> 0.4.0-rc.1
+#   alpha  -> 0.4.0-alpha.3
 # 用 latest 会带来两个真问题：
 #   1) 与 docker-compose.yml 的默认值不一致 —— 不传 DSH_VERSION 时，
 #      docker build 与 docker compose build 会产出不同 dsh 版本的镜像；
@@ -177,27 +177,33 @@ FROM base AS runtime
 # 故这里钉死一个显式版本；要升级就改这一处，或在 compose/.env 里传 DSH_VERSION 覆盖。
 # 注意：rc/alpha 版本必须写全版本号 —— latest 可能指向 rc 线，但那是会漂移的状态。
 #
-# 【为什么是 0.3.0-rc.3】（同线前进：rc.2 → rc.3）
-#   · 上游 0.3.0 线：alpha.1 → rc.1 → rc.2 → **rc.3**（当前 latest/next）
+# 【为什么是 0.4.0-rc.1】（跨数字段：0.3.0-rc.3 → 0.4.0-rc.1）
+#   · 上游先前走了 0.3.0-rc.4 / rc.5，再进 0.4.0：alpha.1 → alpha.2 → alpha.3 → **rc.1**
+#     （当前 latest/next）。本轮跨过了整条 0.4.0 alpha 线与 0.3.0 的 rc.4/rc.5。
 #   · **--public-url 仍在**：chunk 名不变（public-url-D_dMK-yI.js），parsePublicUrl 仍在
-#     dsh-web-app 的 startup.js / index.js；真实启动实测打印带 token 的地址
+#     dsh-web-app 的 startup.js / index.js；真实启动实测打印带 token 的地址。
 #   · **无会话/设置数据换代**：SESSION_FORMAT_VERSION 两版均为 4、迁移包集合完全相同
-#     → 无需备份会话
-#   · **包级 389 → 389**（无新增、无移除包）
-#   · **渲染配置差异 10 行**（1419 → 1429 行；条目 353 → 355，+2）：
-#     新增 `optional-working-directory-context` 与 `tool-registry-native` 的 allow 配置
-#     （均在 agent preset 内）—— 上游小改动，本项目零引用
-#   · `hmr` 条目逐字节相同；`nodeLinker: hoisted` 未变；`--patch` 语义未变（实测生效）；
-#     CLI 透传计数 2；`--dump-config` 可用；settings 行仍在（渲染第 68 行）
-#   · `RETIRED_BUNDLES` 两版完全相同（4 项，本项目零引用）
-#   · 认证插件注入段与历次基线**八方逐字节一致**（8 行 / 163 字节）
-#   · **GUI 认证行为与 rc.2 一致**：装了认证插件时裸访问 `/` 返回 200（插件自带登录页），
-#     无凭据 `/api` 返回 401；带 token 访问 `/` 返回 303 并下发 cookie，之后 cookie 访问
-#     为 200；无插件时裸 `/` 为 dsh 自身的 401。详见
-#     docs/analysis/2026-12-17-dsh-0.3.0-rc.3-适配分析.md
+#     → 无需备份会话。
+#   · **包级 389 → 392**（+11 / −8）：新增 11 个（其中 7 个会装载：
+#     dsh-auxiliary-model、dsh-client-commands、dsh-client-input-trigger、
+#     dsh-client-ui-code-viewer、dsh-progress-updates、dsh-session-environment、
+#     dsh-session-search-sqlite）；移除 8 个中有 3 个曾被装载
+#     （dsh-client-ui-workflow-run、dsh-tool-workflow、dsh-workflow-ptc —— 上游把
+#     workflow 子系统整个移除了，属上游能力移除，非本项目依赖）。
+#   · **渲染配置差异 189 行**（1429 → 1416 行；条目 355 → 356，新增 13 / 移除 12）；
+#     新增 auxiliary-model 系列、session-search-sqlite、session-environment、ui-code-viewer、
+#     input-trigger、client-commands、progress-updates；移除 workflow 相关条目与 delegation 组。
+#     本项目对这些条目引用数为 0。
+#   · `hmr` 条目逐字节相同；`nodeLinker: hoisted` 未变；`--patch` 语义未变；CLI 透传计数 2。
+#   · `RETIRED_BUNDLES` 多了一项 `dsh-experimental-ralph-bundle`（共 5 项，均零引用）。
+#   · ⚠ **DSH 0.4.0 新增 plugin-compatibility 门控**：bundle 的 dsh peer 范围不满足运行时
+#     版本时会被整个跳过。预装的 @xgone/dsh-remote@0.4.5 的 peer 范围尚未覆盖 0.4.x，
+#     故 scripts/remote-setup.sh 会为该「插件精确版本 × dsh 精确版本」写入 profile 的
+#     compatibility.json exact-version 豁免（DSH 官方机制）；详见该脚本注释。
+#   · 认证插件注入段与历次基线**逐字节一致**（8 行 / 163 字节）。
 #   ⚠ 注意 DSH_PUBLIC_URL_MIN_VERSION 是**能力起点**、与本 ARG 语义不同，**不跟着升**
 #     （见 scripts/librescue.sh 的说明）。
-ARG DSH_VERSION=0.3.0-rc.3
+ARG DSH_VERSION=0.4.0-rc.1
 # pnpm 同样钉死：latest 会在不同时间解析到不同版本（实测 2026-09-22 为 12.5.1，
 # 2026-12-17 为 12.29.0），与 DSH_VERSION 的漂移风险同理 —— 同一份 Dockerfile
 # 不该构建出不同的 pnpm。要升级改这一处，或构建时传 --build-arg PNPM_VERSION=<版本>。

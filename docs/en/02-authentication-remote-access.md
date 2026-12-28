@@ -113,6 +113,13 @@ docker restart dsh
 > version offline on the next boot, and keeps a **higher** version you installed by hand (for
 > example with `dsh plugin add`) — it never downgrades. To upgrade immediately without rebuilding
 > the image, run the `dsh plugin add` command above (it needs network access and forwards to pnpm).
+>
+> ⚠️ **Since DSH 0.4.0 there is a plugin-compatibility gate**: a profile bundle whose declared dsh
+> peer ranges do not match the runtime is skipped entirely. The entrypoint writes an exact-version
+> exemption into `profiles/web/compatibility.json` for the "exact plugin version × exact dsh
+> version" pair (DSH's official mechanism, equivalent to
+> `dsh plugin allow-version ... --accept-risk`), so the default auth plugin is not silently removed
+> by the gate.
 
 ### Config bootstrap (headless setups)
 

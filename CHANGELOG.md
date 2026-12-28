@@ -6,6 +6,55 @@
 
 ## [Unreleased]
 
+## [v0.6.14-dsh-0.4.0-rc.1] - 2026-12-28
+
+### Changed
+- **DSH 升级到 `0.4.0-rc.1`**（`Dockerfile` 的 `ARG DSH_VERSION`），从 `0.3.0-rc.3` 出发，
+  **跨数字段升级**（0.3.0 → 0.4.0）。上游先发了 `0.3.0-rc.4` / `0.3.0-rc.5`，再进入 `0.4.0`
+  （alpha.1 → alpha.2 → alpha.3 → rc.1）。本轮跨过了 0.3.0 的 rc.4/rc.5 和整条 0.4.0 alpha 线。
+  - ✅ **`0.4.0-rc.1` 已转正为 `latest`（也是 `next`）**。
+  - ✅ **`--public-url` 仍在**：chunk 名不变（`public-url-D_dMK-yI.js`），`parsePublicUrl` 仍在
+    `dsh-web-app` 的 `startup.js`/`index.js`；真实启动实测打印带 token 的地址。
+  - **无会话/设置数据换代**：`SESSION_FORMAT_VERSION` 两版**均为 4**、迁移包集合完全相同
+    → **本次升级不需要备份会话**。
+  - **包级 389 → 392（+11 / −8）**。新增 11 个中 7 个会装载：`dsh-auxiliary-model`、
+    `dsh-client-commands`、`dsh-client-input-trigger`、`dsh-client-ui-code-viewer`、
+    `dsh-progress-updates`、`dsh-session-environment`、`dsh-session-search-sqlite`。
+    移除 8 个中 **3 个曾被装载**：`dsh-client-ui-workflow-run`、`dsh-tool-workflow`、
+    `dsh-workflow-ptc` —— **上游把 workflow 子系统整个移除了**（一并移除 `dsh-workflow`、
+    `dsh-tool-ralph`、`dsh-experimental-ralph-bundle`、`dsh-agent-tool-presentation`、`dsh-tool-exec-host`）。
+    这是上游能力移除，非本项目依赖（本项目对变化条目引用数为 0）。
+  - **渲染配置差异 189 行**（1429 → 1416 行；条目 355 → 356，新增 13 / 移除 12）；
+    新增 auxiliary-model 系列（含 4 个 slot）、`session-search-sqlite`、`session-environment`、
+    `ui-code-viewer`、`input-trigger`、`client-commands`、`progress-updates`；
+    移除 workflow 相关条目与 `delegation` 组。本项目对这些条目引用数为 0。
+  - `hmr` 条目**逐字节相同**；`nodeLinker: hoisted` 未变；`--patch` 语义未变（实测生效）；
+    CLI 透传计数 2；`settings` 行仍在（渲染第 78 行）。
+  - `RETIRED_BUNDLES` 多了一项 `dsh-experimental-ralph-bundle`（共 5 项，均零引用）。
+  - ⚠️ **DSH 0.4.0 新增 plugin-compatibility 门控**：profile bundle 声明的 dsh peer 范围不满足
+    运行时版本时会被**整个跳过**。预装的 `@xgone/dsh-remote`（当前 0.4.5）的 peer 范围尚未覆盖
+    0.4.x，因此 `scripts/remote-setup.sh` 新增：
+    - 按 DSH 官方机制为「已装插件精确版本 × 当前 dsh 精确版本」写入 profile 的
+      `compatibility.json` exact-version 豁免（等价于 `dsh plugin allow-version ... --accept-risk`）；
+      只追加本插件条目、保留已有条目、幂等、损坏文件不覆盖。
+    - `remote_dsh_runtime_version` 读取 `/opt/dsh` 的 dsh 版本（支持 env 覆盖用于测试）。
+    - `scripts/t/test-remote-setup.sh` 新增 **T15** 门禁覆盖豁免写入/幂等/并可保留其它条目。
+  - 认证插件注入段与历次基线**逐字节一致**（8 行 / 163 字节）。
+  - GUI 认证行为（认证插件 0.4.5）：置豁免后实测与上一版一致（带插件裸 `/` 200 登录页、
+    无凭据 `/api` 401；带 token 303 + cookie 后 `/` 200、`/api` 403）。
+
+### Verified
+- 真机（Docker 29.1.3）构建并全硬化启动：只读根 FS + `--cap-drop ALL`
+  （仅补 CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID）+ `no-new-privileges` + 三卷挂载
+  → 容器 `Up (healthy)`，启动日志零 warning/error，首启一次到位，seed→卷升级链路正确，
+  镜像内 seed 自证 `0.4.0-rc.1`，认证插件 seed 为 `npm` 最新版（0.4.5）。
+- 全量门禁 `scripts/t/test-*.sh` 在真机 node 容器内 **39/39 PASS、0 FAIL**；
+  e2e 容器自检（`e2e-container-selftest.sh`）**PASS**。
+- 带兼容性豁免后，0.4.0-rc.1 下 `dsh web` 启动/认证链路实测正常：容器日志出现
+  `[remote-setup] granted exact-version compatibility exemption @xgone/dsh-remote@0.4.5 for dsh 0.4.0-rc.1`，
+  卷内 `profiles/web/compatibility.json` 内容为 `{"@xgone/dsh-remote@0.4.5": ["0.4.0-rc.1"]}`；
+  无豁免时日志出现 `skipping profile bundle "@xgone/dsh-remote"` 且裸 `/` 退为 401（已在文档说明）。
+
 ## [v0.6.13-dsh-0.3.0-rc.3] - 2026-12-17
 
 ### Changed

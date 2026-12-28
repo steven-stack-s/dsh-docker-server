@@ -51,6 +51,7 @@ run_setup() {
   DSH_SETUP_REMOTE="${SETUP:-on}" \
   DSH_ADMIN_PASSWORD="${ADMIN_PW:-}" \
   DSH_DEFAULT_ADMIN_USER="${ADMIN_USER:-admin}" \
+  DSH_RUNTIME_VERSION="${RUNTIME_VER:-0.4.0-rc.1}" \
   TMPDIR="$T" \
     sh -c '. "$2"; . "$1"; remote_setup' sh "$SCRIPT" "$ROOT/scripts/vercmp.sh" 2>&1
 }
@@ -339,5 +340,39 @@ grep -qF 'REMOTE_PLUGIN_VERSION=${{ steps.plugin_meta.outputs.plugin_version }}'
   || fail t14-workflow-missing-plugin-build-arg
 grep -qF 'dist-tags.latest' "$WF" || fail t14-workflow-missing-latest-query
 grep -qF 'id: plugin_meta' "$WF" || fail t14-workflow-missing-plugin-step-id
+
+# ---- T15 DSH 0.4.0+ 的 exact-version 插件兼容性豁免 ----
+# DSH 0.4.0 新增 plugin-compatibility 门控：bundle 的 dsh peer 范围不满足运行时版本时，
+# 整个 bundle 被跳过（本项目默认认证插件 @xgone/dsh-remote 当时声明的 peer 尚未覆盖 0.4.x）。
+# remote_setup 必须为「已装插件精确版本 × 当前 dsh 版本」写入 profile/compatibility.json，
+# 同时保留用户/其它插件的已有条目；且必须幂等、不动损坏文件。
+H15="$T/h15"; mkprofile "$H15"
+cat > "$H15/profiles/web/compatibility.json" <<'CJ'
+{
+  "@other/plugin@1.0.0": ["0.4.0-rc.1"]
+}
+CJ
+out15=$(run_setup "$H15")
+printf '%s' "$out15" | grep -q 'compatibility exemption' || fail t15-no-exemption-log "$out15"
+node -e '
+  const fs = require("fs");
+  const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  const own = d["@xgone/dsh-remote@0.4.5"];
+  if (!Array.isArray(own) || !own.includes("0.4.0-rc.1")) process.exit(1);
+  if (!Array.isArray(d["@other/plugin@1.0.0"]) || !d["@other/plugin@1.0.0"].includes("0.4.0-rc.1")) process.exit(2);
+' "$H15/profiles/web/compatibility.json" || fail t15-exemption-not-written
+# 幂等：第二次运行不得重复追加；且已有其它条目仍保留
+run_setup "$H15" >/dev/null 2>&1
+node -e '
+  const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  const own = d["@xgone/dsh-remote@0.4.5"] || [];
+  if (own.filter((v) => v === "0.4.0-rc.1").length !== 1) process.exit(1);
+  if (!d["@other/plugin@1.0.0"]) process.exit(2);
+' "$H15/profiles/web/compatibility.json" || fail t15-exemption-not-idempotent
+# 损坏的 compatibility.json 不得被覆盖（保守跳过写入；用户修复后再来）
+H15B="$T/h15b"; mkprofile "$H15B"
+printf 'not-json\n' > "$H15B/profiles/web/compatibility.json"
+run_setup "$H15B" >/dev/null 2>&1 || true
+[ "$(cat "$H15B/profiles/web/compatibility.json")" = "not-json" ] || fail t15-corrupt-file-overwritten
 
 echo ALL-PASS

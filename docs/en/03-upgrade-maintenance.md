@@ -68,28 +68,37 @@ docker restart dsh
 npm dist-tags are **manually assigned** aliases maintained by the publisher — they do **not** advance
 automatically, and the three tags can point at three different versions:
 
-| tag | Points at (checked 2026-12-17) | Meaning |
+| tag | Points at (checked 2026-12-28) | Meaning |
 |---|---|---|
-| `latest` | `0.3.0-rc.3` | Stable recommendation (**exactly the version this image pins**) |
-| `next` | `0.3.0-rc.3` | Candidate (the rc line, same version as latest) |
-| `alpha` | `0.3.0-alpha.1` | Preview |
-| `pinned` | `0.3.0-rc.3` | **Version this image currently pins** (not a dist-tag; listed to state the pin) |
+| `latest` | `0.4.0-rc.1` | Stable recommendation (**exactly the version this image pins**) |
+| `next` | `0.4.0-rc.1` | Candidate (the rc line, same version as latest) |
+| `alpha` | `0.4.0-alpha.3` | Preview |
+| `pinned` | `0.4.0-rc.1` | **Version this image currently pins** (not a dist-tag; listed to state the pin) |
 
-> ✅ **`0.3.0-rc.3` has graduated to `latest`** — what this image pins is upstream's own stable
-> recommendation. Still install with the full version (`@0.3.0-rc.3`): `latest` is a drifting
+> ✅ **`0.4.0-rc.1` has graduated to `latest`** — what this image pins is upstream's own stable
+> recommendation. Still install with the full version (`@0.4.0-rc.1`): `latest` is a drifting
 > alias. Verify with `docker exec dsh dsh --version`.
 >
-> 📌 Why `0.3.0-rc.3`: last round pinned `0.3.0-rc.2`; this round **advances within the same line**
-> (`0.3.0`: alpha.1 → rc.1 → rc.2 → rc.3). `--public-url` is still present (same chunk name as every
-> prior round), so the capability this project has long relied on is unchanged (see section 3.6 of
-> [07 · Environment variables](07-environment-variables.md)).
+> ⚠️ **This is a cross-numeric-line upgrade (0.3.0 → 0.4.0)**: upstream first shipped `0.3.0-rc.4`
+> and `0.3.0-rc.5`, then entered `0.4.0` (alpha.1 → alpha.2 → alpha.3 → rc.1). This round skips
+> 0.3.0's rc.4/rc.5 and the whole 0.4.0 alpha line. `--public-url` is still present (same chunk
+> name as every prior round), so the capability this project has long relied on is unchanged (see
+> section 3.6 of [07 · Environment variables](07-environment-variables.md)).
 >
-> 🔌 **The auth-plugin seed now resolves "latest" at every build**: the `Dockerfile`'s
-> `ARG REMOTE_PLUGIN_VERSION` default changed from a pinned version to `latest` — each build runs
-> `npm view @xgone/dsh-remote dist-tags.latest` to resolve the concrete version before preinstalling
-> (the build log prints `[seed] resolved latest …`). The CI `build-and-push` job also queries it
-> before the build and passes it as a build-arg (a change invalidates the buildkit cache). Pin a
-> version by passing `--build-arg REMOTE_PLUGIN_VERSION=<version>`; **empty** still builds an image
+> ⚠️ **DSH 0.4.0 adds a plugin-compatibility gate**: when a profile bundle's declared
+> `@deepseek-ai/dsh*` peer ranges do not match the runtime version, DSH **skips the entire bundle**.
+> The bundled `@xgone/dsh-remote` (currently 0.4.5) does not yet declare support for 0.4.x, so
+> `scripts/remote-setup.sh` writes a profile `compatibility.json` exact-version exemption for the
+> "exact plugin version × exact dsh version" pair through DSH's official mechanism (equivalent to
+> `dsh plugin allow-version <pkg>@<ver> --dsh-version <ver> --accept-risk`). The exemption is
+> recomputed for the exact versions after any plugin/dsh upgrade; the plugin flow was verified to
+> work under 0.4.0-rc.1.
+>
+> 🔌 **The auth-plugin seed still resolves "latest" at every build**: the `Dockerfile`'s
+> `ARG REMOTE_PLUGIN_VERSION` defaults to `latest` — each build runs
+> `npm view @xgone/dsh-remote dist-tags.latest` to resolve the concrete version before preinstalling;
+> the CI `build-and-push` job also queries it before the build and passes it as a build-arg. Pin a
+> version by passing `--build-arg REMOTE_PLUGIN_VERSION=<version>`; **empty** builds an image
 > without the plugin.
 >
 > ⚠️ **GUI auth behaviour** (with the auth plugin 0.4.5 installed): a **bare `GET /` returns `200`**
@@ -104,15 +113,16 @@ automatically, and the three tags can point at three different versions:
 >   `docker logs dsh` and swap in your host address;
 > - the token is not bound to the Host authority, so going through socat from the host still works.
 >
-> 📌 **Upgrading from `0.3.0-rc.2` to `0.3.0-rc.3` needs no session backup**: both versions report
+> 📌 **Upgrading from `0.3.0-rc.3` to `0.4.0-rc.1` needs no session backup**: both versions report
 > `SESSION_FORMAT_VERSION` **4** and add no migration package (unlike the one-way V3→V4 migration in
 > 0.1.6→0.1.7). The contract-by-contract review lives in
-> `docs/analysis/2026-12-17-dsh-0.3.0-rc.3-适配分析.md` (Chinese).
-> Packages went **389 → 389 (nothing added or removed)**; the rendered config differs by 10 lines
-> (entries 353 → 355, adding `optional-working-directory-context` and the `tool-registry-native`
-> allow config, both inside agent presets), and this project references none of the added entries.
+> `docs/analysis/2026-12-28-dsh-0.4.0-rc.1-适配分析.md` (Chinese).
+> Packages went **389 → 392 (+11 / −8)**; 3 of the 8 removals had been loaded
+> (`dsh-client-ui-workflow-run`, `dsh-tool-workflow`, `dsh-workflow-ptc`) — upstream removed the
+> whole workflow subsystem. The rendered config differs by 189 lines (entries 355 → 356; 13 added,
+> 12 removed), and this project references none of the changed entries.
 > This project's **auth-plugin injection chain was verified end to end**, with its plugin block
-> byte-identical across alpha.4, rc.2, alpha.2, rc.1, rc.3, rc.5 and 0.3.0-rc.2 (8 lines / 163 bytes).
+> byte-identical to all prior baselines (8 lines / 163 bytes).
 >
 > 📌 The table above is a **snapshot in time**: dist-tags are assigned by hand and can change at any
 > moment — for "where do they point right now", trust the live output of the command in the tip below.
